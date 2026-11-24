@@ -269,7 +269,7 @@ class StripTextTest {
             last(LanguageChoice(both, 0, listOf(0.38, 0.62), 2_900), keptMs = 5_000))
         assertEquals("  language English, the only one listened for", last(LanguageChoice(listOf(DictationLanguage.English), 0, null)))
         // The lab off: the decode's line is the last, as before.
-        assertTrue(last(null).startsWith("  decode 885 ms"))
+        assertTrue(last(null).startsWith("  decode 875 ms"))
     }
     @Test fun diagnosticsReportTheFasterModelsTextOnItsOwnLine() {
         val top = Sched("/top-app", "0::/uid_*/pid_*", "0-7", 0)
