@@ -84,3 +84,11 @@ if __name__=="__main__":
                 if 2*sum(kept[n] for n in idx)<len(idx): lost.append(f"{id}: utterance {k+1} ({i})")
         print("long clips past 30 s: every utterance kept" if not lost else "long clips past 30 s: utterances lost: "+", ".join(lost),file=sys.stderr)
         if worse or lost: sys.exit(1)
+    # Labs › Automatic listens for the language (README): with a clip's own language as the keyboard's, no other language
+    # may take a clip over. switch.tsv is native.cpp's HEX_LANGS output: id, language, other, chosen, other's probability.
+    if (data/"switch.tsv").exists():
+        pairs=[x.split("\t") for x in (data/"switch.tsv").read_text().splitlines()]
+        switched=[f"{id} ({lang}) to {chosen}, {float(p):.3f}" for id,lang,other,chosen,p,_ in pairs if chosen!=lang]
+        print(f"automatic language: {len(pairs)-len(switched)} of {len(pairs)} pairs kept the clip's language" +
+              ("" if not switched else "; switched: "+", ".join(switched)),file=sys.stderr)
+        if switched: sys.exit(1)

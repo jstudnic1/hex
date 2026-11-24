@@ -28,6 +28,8 @@ import ly.anoma.hex.diagnostics.taskStat
 import ly.anoma.hex.diagnostics.wavSamples
 import ly.anoma.hex.diagnostics.lastDictationLines
 import ly.anoma.hex.speech.DictationPlace
+import ly.anoma.hex.speech.LanguageChoice
+import ly.anoma.hex.speech.DictationLanguage
 import ly.anoma.hex.speech.DictationTimes
 import ly.anoma.hex.speech.ModelAtTick
 import ly.anoma.hex.speech.RanOn
@@ -245,6 +247,15 @@ class StripTextTest {
         assertTrue(lastDictationLines(DictationTimes(DictationPlace.Home, 5_000, 4_800, ModelAtTick.Loaded, 0, true, 20, 25, 2_025,
             2_030, 7_000, timings, RanOn.LowMemory, 4)).contains(
             "4.8 s kept; standard dictation, as the phone was low on memory for faster English dictation; 4 threads, encoder window full;"))
+        // Labs › Automatic listens for the language: the language chosen, kept or switched, every candidate's probability.
+        val both = listOf(DictationLanguage.English, DictationLanguage.Spanish)
+        fun last(choice: LanguageChoice, keptMs: Long = 2_400) = lastDictationLines(DictationTimes(DictationPlace.Keyboard, 2_600, keptMs,
+            ModelAtTick.Loaded, 0, true, 20, 25, 900, 910, 2_000, timings, RanOn.Standard, 4, choice)).lines().dropLast(1).last()
+        assertEquals("  language Español, switched from English; English 0.4%, Español 99.6%, switching takes 99%; chosen in 3.3 ms",
+            last(LanguageChoice(both, 1, listOf(0.004, 0.996), 3_300)))
+        assertEquals("  language English, kept the keyboard's; English 38.0%, Español 62.0%, switching takes 95%; chosen in 2.9 ms",
+            last(LanguageChoice(both, 0, listOf(0.38, 0.62), 2_900), keptMs = 5_000))
+        assertEquals("  language English, the only one listened for", last(LanguageChoice(listOf(DictationLanguage.English), 0, null)))
     }
     @Test fun diagnosticsSayWhereTheModelWasAtTheTick() {
         assertEquals(ModelAtTick.Loaded, modelAtTick(tick = 100, prepared = 50, prepareLoaded = false, decodeLoaded = false))
