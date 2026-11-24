@@ -1297,6 +1297,16 @@ pub fn recommended_selection(language: &str) -> TranscriptionSelection {
         .iter()
         .find(|(code, _)| *code == language)
         .map_or("en", |(code, _)| *code);
+    // Muesli's copy carries Parakeet v3 (`bundled_models`), so a language it
+    // knows starts there without a download.
+    if crate::app_paths::is_muesli_build()
+        && definition(TranscriptionModelId::ParakeetV3).supports_language(language)
+    {
+        return TranscriptionSelection {
+            model: TranscriptionModelId::ParakeetV3,
+            language: language.into(),
+        };
+    }
     let choices = choices_for_runtime(language);
     let model = choices
         .iter()

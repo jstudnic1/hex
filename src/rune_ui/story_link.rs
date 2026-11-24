@@ -39,6 +39,8 @@ impl StoryLink {
 pub(crate) fn scheme() -> &'static str {
     if crate::app_paths::is_macos_test_build() {
         "hex-test"
+    } else if crate::app_paths::is_muesli_build() {
+        "muesli-dictation"
     } else {
         "hex"
     }

@@ -9,7 +9,16 @@ use tracing_subscriber::fmt::writer::MakeWriterExt;
 /// Whether this is a local build (`HEX_LOCAL_BUILD=1`): made from a checkout
 /// for its owner's own machine, so it never checks for or offers updates.
 pub fn is_local_build() -> bool {
-    option_env!("HEX_LOCAL_BUILD") == Some("1")
+    // Muesli replaces the copy it carries, so that copy never updates itself.
+    option_env!("HEX_LOCAL_BUILD") == Some("1") || is_muesli_build()
+}
+
+/// Whether this is the copy Muesli carries as its dictation
+/// (`HEX_MUESLI_BUILD=1`, `Muesli Dictation.app` inside Muesli.app): it keeps
+/// its own name, bundle ID, link scheme, and data folder, so it runs beside an
+/// installed Hex without sharing its settings, history, or permissions.
+pub fn is_muesli_build() -> bool {
+    cfg!(target_os = "macos") && option_env!("HEX_MUESLI_BUILD") == Some("1")
 }
 
 /// Whether this is a macOS `Hex Test.app` build (`HEX_TEST_BUILD=1`), which
@@ -23,8 +32,22 @@ pub fn is_macos_test_build() -> bool {
 pub fn app_name() -> &'static str {
     if is_macos_test_build() {
         "Hex Test"
+    } else if is_muesli_build() {
+        "Muesli Dictation"
     } else {
         "Hex"
+    }
+}
+
+/// The bundle ID this build is packaged under (`scripts/build-app.sh`).
+#[cfg(target_os = "macos")]
+pub fn bundle_id() -> &'static str {
+    if is_macos_test_build() {
+        "anomaly.hex.test"
+    } else if is_muesli_build() {
+        "app.muesli.dictation"
+    } else {
+        "anomaly.hex"
     }
 }
 
@@ -36,6 +59,9 @@ pub fn support_dir() -> Result<PathBuf> {
         dirs::data_dir().ok_or_else(|| eyre!("application data directory is unavailable"))?;
     let folder = if is_macos_test_build() {
         "hex-test"
+    } else if is_muesli_build() {
+        // Inside Muesli's own data folder (Muesli reads it: src/main/dictation).
+        return Ok(data.join("Muesli").join("dictation"));
     } else {
         "hex"
     };

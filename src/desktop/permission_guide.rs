@@ -130,7 +130,9 @@ pub(crate) fn clear_legacy_entries_async(kind: PermissionKind) {
     static SCREEN_AUDIO_CLEARED: AtomicBool = AtomicBool::new(false);
 
     let services = legacy_tcc_services(kind);
-    if services.is_empty() || !tccutil_allowed() {
+    // Muesli's copy never resets another app's permissions: an older Hex
+    // installed beside it keeps its rows.
+    if services.is_empty() || !tccutil_allowed() || crate::app_paths::is_muesli_build() {
         return;
     }
     let guard = match kind {
@@ -164,7 +166,12 @@ pub(crate) fn reset_and_reopen_async(
     done: impl FnOnce(PermissionKind) + Send + 'static,
 ) {
     let own_services = own_tcc_services(kind);
-    let legacy_services = legacy_tcc_services(kind);
+    // Muesli's copy resets only its own rows: an older Hex installed beside it keeps its permissions.
+    let legacy_services: &[&str] = if crate::app_paths::is_muesli_build() {
+        &[]
+    } else {
+        legacy_tcc_services(kind)
+    };
     if own_services.is_empty() {
         done(kind);
         return;

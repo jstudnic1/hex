@@ -12,7 +12,18 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # HEX_RELEASE_UNSIGNED=1 builds the release app (Hex, anomaly.hex) ad-hoc
 # signed: the Release workflow's build job, which holds no credentials. Its
 # sign-macos job signs it with the Developer ID (.github/release/sign-macos.sh).
-if [ "${HEX_RELEASE_UNSIGNED:-}" = 1 ]; then
+# HEX_MUESLI_BUILD=1 builds the copy Muesli carries as its dictation: a local
+# build named Muesli Dictation under its own bundle ID, link scheme, and data
+# folder, so it runs beside an installed Hex. HEX_BUNDLED_MODELS_DIR names a
+# folder whose .gguf files go into the app, which installs them at launch
+# (src/transcription/bundled_models.rs).
+if [ "${HEX_MUESLI_BUILD:-}" = 1 ]; then
+  HEX_LOCAL_BUILD=1
+  team_id=${HEX_TEAM_ID:?Set HEX_TEAM_ID to the Apple Developer signing team}
+  identity=$(hex_codesign_identity "$team_id")
+  app_name="Muesli Dictation"
+  bundle_id=app.muesli.dictation
+elif [ "${HEX_RELEASE_UNSIGNED:-}" = 1 ]; then
   team_id=
   identity=-
   app_name=Hex
@@ -57,7 +68,7 @@ env_args=()
 if [ -z "${HEX_COMMIT:-}" ] && { [ "${HEX_LOCAL_BUILD:-}" = 1 ] || [ "${HEX_TEST_BUILD:-}" = 1 ]; }; then
   HEX_COMMIT=$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null || true)
 fi
-for name in HEX_LOCAL_BUILD HEX_TEST_BUILD HEX_COMMIT HEX_BUILD_CHANNEL; do
+for name in HEX_LOCAL_BUILD HEX_TEST_BUILD HEX_MUESLI_BUILD HEX_COMMIT HEX_BUILD_CHANNEL; do
   value=${!name:-}
   if [ -n "$value" ]; then
     case "$value" in
@@ -87,10 +98,29 @@ plutil -replace CFBundleDisplayName -string "$app_name" "$bundle/Contents/Info.p
 # scheme never opens the installed Hex.
 url_scheme=hex
 [ "${HEX_TEST_BUILD:-}" = 1 ] && url_scheme=hex-test
+[ "${HEX_MUESLI_BUILD:-}" = 1 ] && url_scheme=muesli-dictation
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $bundle_id" "$bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 $url_scheme" "$bundle/Contents/Info.plist"
 # The helper mirrors a cabled iPhone as a camera; macOS asks on Hex's behalf.
 plutil -replace NSCameraUsageDescription -string "Hex mirrors and records a cabled iPhone's screen for a capture." "$bundle/Contents/Info.plist"
+if [ "${HEX_MUESLI_BUILD:-}" = 1 ]; then
+  # macOS asks under the app's own name, so the reasons use it too.
+  usage_keys=$(plutil -convert json -o - "$bundle/Contents/Info.plist" | jq -r 'keys[] | select(test("^NS[A-Za-z]+UsageDescription$"))')
+  [ -n "$usage_keys" ] || { echo "Could not read the usage descriptions from Info.plist." >&2; exit 1; }
+  for key in $usage_keys; do
+    reason=$(/usr/libexec/PlistBuddy -c "Print :$key" "$bundle/Contents/Info.plist")
+    case "$reason" in
+      "Hex "*) plutil -replace "$key" -string "$app_name${reason#Hex}" "$bundle/Contents/Info.plist" ;;
+      *) echo "$key does not start with \"Hex \"; reword it for $app_name here." >&2; exit 1 ;;
+    esac
+  done
+  if [ -n "${HEX_BUNDLED_MODELS_DIR:-}" ]; then
+    ls "$HEX_BUNDLED_MODELS_DIR"/*.gguf >/dev/null 2>&1 || { echo "No .gguf models in $HEX_BUNDLED_MODELS_DIR." >&2; exit 1; }
+    mkdir -p "$bundle/Contents/Resources/models"
+    # -c clones on APFS, so the app's copy takes no space until it leaves this disk.
+    cp -c "$HEX_BUNDLED_MODELS_DIR"/*.gguf "$bundle/Contents/Resources/models/"
+  fi
+fi
 rm -rf "$icon_output"
 mkdir -p "$icon_output"
 xcrun actool "$root/app/AppIcon.icon" \

@@ -250,6 +250,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// listen, so the two never answer the same shortcut. The old app stays
 /// installed.
 fn quit_legacy_hex() {
+    // Muesli's copy never quits another app on its own.
+    if crate::app_paths::is_muesli_build() {
+        return;
+    }
     objc2::rc::autoreleasepool(|_| {
         for bundle_id in crate::desktop::onboarding::LEGACY_MAC_BUNDLE_IDS {
             for app in objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(

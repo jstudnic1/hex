@@ -66,9 +66,12 @@ fn compile_helper() {
         default_plist
     };
 
+    // The profile folder (`target/release`) is the parent of Cargo's `build`
+    // folder; how deep OUT_DIR sits under that depends on the Cargo version.
     let profile_dir = out_dir
         .ancestors()
-        .nth(3)
+        .find(|directory| directory.file_name().is_some_and(|name| name == "build"))
+        .and_then(|build| build.parent())
         .expect("Unexpected OUT_DIR layout");
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
