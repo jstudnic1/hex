@@ -289,6 +289,7 @@ fn build_commit(version: &str) {
     println!("cargo:rerun-if-env-changed=HEX_BUILD_CHANNEL");
     println!("cargo:rerun-if-env-changed=HEX_TEST_BUILD");
     println!("cargo:rerun-if-env-changed=HEX_LOCAL_BUILD");
+    println!("cargo:rerun-if-env-changed=HEX_MUESLI_BUILD");
     let local = std::env::var("HEX_LOCAL_BUILD").as_deref() == Ok("1");
     if !local && std::env::var("HEX_TEST_BUILD").as_deref() != Ok("1") {
         return;

@@ -3,6 +3,8 @@ pub(crate) mod artifacts;
 pub(crate) mod auto_languages;
 pub(crate) mod background_priority;
 #[cfg(target_os = "macos")]
+pub(crate) mod bundled_models;
+#[cfg(target_os = "macos")]
 pub(crate) mod benchmark;
 pub(crate) mod cjk_spacing;
 #[cfg(all(
