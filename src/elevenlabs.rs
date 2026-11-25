@@ -5,14 +5,25 @@
 //! The API key is handed over by Muesli (`hex cloud-key elevenlabs`, read
 //! from stdin) and lives in this process's memory only: never in
 //! `settings.json`, the environment, a command line, or a log.
+//!
+//! A person without a key of their own can still use it when Muesli passes
+//! dictations on for them, on the account Muesli runs on (their company's):
+//! Muesli hands over a loopback address (`hex cloud-key transcriber`), the
+//! same request goes there without a key, and Muesli sends it on.
+//!
+//! When ElevenLabs cannot take a dictation (no connection, a refused request),
+//! the caller writes it with a model on this computer instead
+//! ([`on_this_computer_instead`]).
 
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, bail, eyre};
 use serde::Deserialize;
 
-use crate::cloud_key::CloudKey;
-use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionModelId, TranscriptionSelection};
+use crate::cloud_key::{CloudKey, host_sentence, on_this_computer};
+use crate::transcription::models::{
+    AUTO_LANGUAGE, ModelDefinition, ModelRuntime, TranscriptionModelId, TranscriptionSelection,
+};
 use crate::transcription::transcript::{Transcript, TranscriptSegment};
 
 const URL: &str = "https://api.elevenlabs.io/v1/speech-to-text";
@@ -31,9 +42,18 @@ const MAX_KEYTERM_WORDS: usize = 5;
 const MAX_ANSWER_BYTES: u64 = 4 * 1024 * 1024;
 /// Waiting for the answer: this long, plus the clip's own length.
 const BASE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Finding and reaching the server: short, so a dictation without a
+/// connection is written on this computer after a moment, not a long wait.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// What a failure says when the host app gave no sentence of its own.
+const HOST_FAILED: &str = "Muesli couldn't pass this dictation on to ElevenLabs.";
 const SAMPLE_RATE: usize = 16_000;
 
 static KEY: CloudKey = CloudKey::new();
+/// Where the host app passes a dictation on to ElevenLabs: a secret, because
+/// whoever knows it can have the host app's account pay for a transcription.
+static HOST: CloudKey = CloudKey::new();
 
 /// Keeps `key` for this run, or forgets it when it is empty. `Ok(true)` when
 /// that changed anything.
@@ -45,10 +65,68 @@ pub fn has_key() -> bool {
     KEY.is_set()
 }
 
-/// Whether `selection` is this model before its key arrived: Muesli hands
-/// the key over a moment after the app starts, and the model loads then.
+/// Keeps the host app's address for this run, or forgets it when it is
+/// empty. `Ok(true)` when that changed anything. Only an address on this
+/// computer is taken.
+pub fn set_host(address: &str) -> Result<bool> {
+    let address = address.trim();
+    if !address.is_empty() && !on_this_computer(address) {
+        bail!("that is not an address on this computer");
+    }
+    HOST.set(address)
+}
+
+pub fn has_host() -> bool {
+    HOST.is_set()
+}
+
+/// Whether there is a way to ElevenLabs: the person's own key, or the host app.
+pub fn ready() -> bool {
+    has_key() || has_host()
+}
+
+/// Whether `selection` is this model before its key (or the host app's
+/// address) arrived: Muesli hands it over a moment after the app starts, and
+/// the model loads then.
 pub fn waiting_for_key(selection: &TranscriptionSelection) -> bool {
-    selection.model == TranscriptionModelId::ElevenLabsScribeV3 && !has_key()
+    selection.model == TranscriptionModelId::ElevenLabsScribeV3 && !ready()
+}
+
+/// How a dictation gets to ElevenLabs: with the person's own key, which wins
+/// when both are here, or through the host app.
+enum Route {
+    Own(String),
+    Host(String),
+}
+
+fn route(key: Option<String>, host: Option<String>) -> Option<Route> {
+    key.map(Route::Own).or(host.map(Route::Host))
+}
+
+/// The model on this computer that writes a dictation ElevenLabs could not
+/// take, with the language it is asked for: the first of `candidates` that is
+/// a model file `installed` here, in the dictation's language when it knows it.
+pub fn on_this_computer_instead<'a>(
+    candidates: impl IntoIterator<Item = &'a ModelDefinition>,
+    language: &str,
+    installed: impl Fn(&ModelDefinition, &str) -> bool,
+) -> Option<TranscriptionSelection> {
+    candidates.into_iter().find_map(|model| {
+        let language = model.language_for(language);
+        (matches!(model.runtime, ModelRuntime::Gguf(_)) && installed(model, language)).then(|| {
+            TranscriptionSelection {
+                model: model.id,
+                language: language.to_owned(),
+            }
+        })
+    })
+}
+
+/// What the person is told when a dictation was written on this computer
+/// instead: why ElevenLabs did not take it, and which model wrote it.
+pub fn written_here_notice(failure: &str, model: &str) -> String {
+    let failure = failure.trim().trim_end_matches('.');
+    format!("{failure}. Written with {model} on this Mac instead.")
 }
 
 pub struct ElevenLabs {
@@ -57,7 +135,7 @@ pub struct ElevenLabs {
 
 impl ElevenLabs {
     pub fn load(selection: &TranscriptionSelection) -> Result<Self> {
-        if !has_key() {
+        if !ready() {
             bail!(NEEDS_KEY);
         }
         Ok(Self {
@@ -69,10 +147,15 @@ impl ElevenLabs {
         &self.selection == selection
     }
 
+    /// The language the person dictates in, as selected for this model.
+    pub fn language(&self) -> &str {
+        &self.selection.language
+    }
+
     /// Sends the clip and waits for its text. One segment spans the clip:
     /// dictation uses only the text.
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<Transcript> {
-        let Some(key) = KEY.get() else {
+        let Some(route) = route(KEY.get(), HOST.get()) else {
             bail!(NEEDS_KEY);
         };
         let language = language_code(&self.selection.language);
@@ -88,26 +171,37 @@ impl ElevenLabs {
             &pcm,
         );
         let clip = Duration::from_millis((samples.len() * 1000 / SAMPLE_RATE) as u64);
-        let agent = crate::net::agent(URL, |config| {
+        let timeouts = |config: crate::net::Config| {
             config
-                .https_only(true)
                 .max_redirects(0)
                 .http_status_as_error(false)
+                .timeout_resolve(Some(RESOLVE_TIMEOUT))
+                .timeout_connect(Some(CONNECT_TIMEOUT))
                 .timeout_global(Some(BASE_TIMEOUT + clip))
-        });
-        let request = ureq::http::Request::builder()
-            .method("POST")
-            .uri(URL)
-            .header("xi-api-key", key.as_str())
-            .header(
-                "Content-Type",
-                format!("multipart/form-data; boundary={boundary}"),
-            )
+        };
+        let request = ureq::http::Request::builder().method("POST").header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        );
+        let (agent, request) = match &route {
+            Route::Own(key) => (
+                crate::net::agent(URL, |config| timeouts(config).https_only(true)),
+                request.uri(URL).header("xi-api-key", key.as_str()),
+            ),
+            // Never off this computer, whatever the address resolves or redirects to.
+            Route::Host(address) => (
+                crate::net::loopback_agent(timeouts),
+                request.uri(address.as_str()),
+            ),
+        };
+        let request = request
             .body(body)
             .map_err(|_| eyre!("the ElevenLabs request could not be built"))?;
-        let mut response = agent
-            .run(request)
-            .map_err(|error| eyre!("{}", crate::net::unreachable(URL, &error)))?;
+        let mut response = agent.run(request).map_err(|error| match &route {
+            Route::Own(_) => eyre!("{}", crate::net::unreachable(URL, &error)),
+            // The address is a secret: a failure to reach it is told without it.
+            Route::Host(_) => eyre!(HOST_FAILED),
+        })?;
         let status = response.status().as_u16();
         let answer = response
             .body_mut()
@@ -116,7 +210,10 @@ impl ElevenLabs {
             .read_to_string()
             .map_err(|error| eyre!("ElevenLabs' answer could not be read: {error}"))?;
         if !(200..300).contains(&status) {
-            bail!(failure(status, &answer));
+            bail!(match &route {
+                Route::Own(_) => failure(status, &answer),
+                Route::Host(_) => host_failure(&answer),
+            });
         }
         let text = parse(&answer)?;
         let end_ms = clip.as_millis() as i64;
@@ -134,6 +231,13 @@ impl ElevenLabs {
             words: Vec::new(),
         })
     }
+}
+
+/// Why the host app could not pass a dictation on, in its own sentence when
+/// it gave one (`{"error": …}`).
+fn host_failure(answer: &str) -> String {
+    host_sentence(&serde_json::from_str(answer).unwrap_or_default())
+        .unwrap_or_else(|| HOST_FAILED.into())
 }
 
 /// The language to name in the request: none for Auto, so ElevenLabs detects
@@ -485,7 +589,118 @@ mod tests {
         // Another model never waits for it.
         assert!(!waiting_for_key(&TranscriptionSelection {
             model: TranscriptionModelId::ParakeetV3,
-            ..selection
+            ..selection.clone()
         }));
+
+        // Without a key of the person's own, the host app's address is a way
+        // to ElevenLabs too: only one on this computer is taken.
+        let scribe = TranscriptionSelection {
+            model: TranscriptionModelId::ElevenLabsScribeV3,
+            ..selection.clone()
+        };
+        assert!(set_host("https://relay.example.com/transcribe/abc").is_err());
+        assert!(set_host("http://localhost:53124/transcribe/abc").is_err());
+        assert!(!has_host() && !ready());
+        assert!(set_host("http://127.0.0.1:53124/transcribe/abc\n").unwrap());
+        assert!(has_host() && ready() && !has_key());
+        assert!(!waiting_for_key(&scribe));
+        assert!(ElevenLabs::load(&selection).is_ok());
+        assert!(set_host("").unwrap());
+        assert!(!ready());
+        assert!(waiting_for_key(&scribe));
+    }
+
+    #[test]
+    fn the_persons_own_key_goes_before_the_host_app() {
+        let host = || Some("http://127.0.0.1:53124/transcribe/abc".to_owned());
+        assert!(matches!(
+            route(Some("sk_own".into()), host()),
+            Some(Route::Own(key)) if key == "sk_own"
+        ));
+        assert!(matches!(
+            route(None, host()),
+            Some(Route::Host(address)) if address.ends_with("/transcribe/abc")
+        ));
+        assert!(route(None, None).is_none());
+    }
+
+    #[test]
+    fn the_host_apps_failure_is_its_own_sentence_or_a_stock_one() {
+        assert_eq!(
+            host_failure(r#"{"error":"Northwind’s ElevenLabs is switched off."}"#),
+            "Northwind’s ElevenLabs is switched off."
+        );
+        for unreadable in ["", "<html>", "{}", r#"{"error":""}"#] {
+            assert_eq!(host_failure(unreadable), HOST_FAILED, "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn a_dictation_elevenlabs_could_not_take_is_written_by_the_first_model_file_here() {
+        use crate::transcription::models::{MODELS, definition};
+        let parakeet = definition(TranscriptionModelId::ParakeetV3);
+        let whisper = definition(TranscriptionModelId::WhisperLargeV3Turbo);
+        let here = |ids: &'static [TranscriptionModelId]| {
+            move |model: &ModelDefinition, _: &str| ids.contains(&model.id)
+        };
+
+        // The model that comes with the app, in the language being dictated.
+        let both: &[TranscriptionModelId] = &[
+            TranscriptionModelId::ParakeetV3,
+            TranscriptionModelId::WhisperLargeV3Turbo,
+        ];
+        assert_eq!(
+            on_this_computer_instead([parakeet, whisper], "cs", here(both)),
+            Some(TranscriptionSelection {
+                model: TranscriptionModelId::ParakeetV3,
+                language: "cs".into(),
+            })
+        );
+        // Not here: the next one that is.
+        let only_whisper: &[TranscriptionModelId] = &[TranscriptionModelId::WhisperLargeV3Turbo];
+        assert_eq!(
+            on_this_computer_instead([parakeet, whisper], "cs", here(only_whisper))
+                .map(|selection| selection.model),
+            Some(TranscriptionModelId::WhisperLargeV3Turbo)
+        );
+        // A language the model does not know becomes one it does.
+        let language = on_this_computer_instead([parakeet], "xx", here(both))
+            .unwrap()
+            .language;
+        assert!(parakeet.supports_language(&language), "{language}");
+        // Never an online model or one that is not a file here, and none when nothing is here.
+        let everything = |_: &ModelDefinition, _: &str| true;
+        assert!(
+            on_this_computer_instead(MODELS, "cs", everything).is_some_and(|selection| {
+                matches!(definition(selection.model).runtime, ModelRuntime::Gguf(_))
+            })
+        );
+        assert_eq!(
+            on_this_computer_instead(
+                [definition(TranscriptionModelId::ElevenLabsScribeV3)],
+                "cs",
+                everything
+            ),
+            None
+        );
+        assert_eq!(
+            on_this_computer_instead([parakeet, whisper], "cs", here(&[])),
+            None
+        );
+    }
+
+    #[test]
+    fn the_person_is_told_why_and_which_model_wrote_it() {
+        assert_eq!(
+            written_here_notice(
+                "Couldn't reach api.elevenlabs.io: the connection failed",
+                "Parakeet v3"
+            ),
+            "Couldn't reach api.elevenlabs.io: the connection failed. Written with Parakeet v3 on this Mac instead."
+        );
+        assert_eq!(
+            written_here_notice("ElevenLabs didn't accept your API key. ", "Parakeet v3"),
+            "ElevenLabs didn't accept your API key. Written with Parakeet v3 on this Mac instead."
+        );
     }
 }

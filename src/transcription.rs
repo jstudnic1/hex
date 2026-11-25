@@ -88,7 +88,68 @@ pub struct SpeechBackend {
 pub enum Transcriber {
     Gguf(Box<Parakeet>),
     AppleSpeech(AppleSpeech),
-    ElevenLabs(crate::elevenlabs::ElevenLabs),
+    ElevenLabs(Online),
+}
+
+/// ElevenLabs, and behind it a model on this Mac for a dictation ElevenLabs
+/// could not take (no connection, a refused request): what was said is
+/// written either way, and the person is told which model wrote it.
+#[cfg(target_os = "macos")]
+pub struct Online {
+    cloud: crate::elevenlabs::ElevenLabs,
+    /// Loaded at the first dictation that needs it, let go at the next one
+    /// ElevenLabs takes.
+    local: Option<Box<Transcriber>>,
+}
+
+#[cfg(target_os = "macos")]
+impl Online {
+    fn or_on_this_mac<T>(
+        &mut self,
+        samples: Vec<f32>,
+        cloud: impl FnOnce(&mut crate::elevenlabs::ElevenLabs, &[f32]) -> Result<T>,
+        local: impl FnOnce(&mut Transcriber, Vec<f32>) -> Result<T>,
+    ) -> Result<T> {
+        let failure = match cloud(&mut self.cloud, &samples) {
+            Ok(answer) => {
+                self.local = None;
+                return Ok(answer);
+            }
+            Err(failure) => failure,
+        };
+        // The model that comes with the app first, then any other file here.
+        let bundled = crate::transcription::models::definition(TranscriptionModelId::ParakeetV3);
+        let Some(selection) = crate::elevenlabs::on_this_computer_instead(
+            std::iter::once(bundled).chain(crate::transcription::models::all_models()),
+            self.cloud.language(),
+            crate::transcription::models::is_installed,
+        ) else {
+            return Err(failure);
+        };
+        if !self
+            .local
+            .as_ref()
+            .is_some_and(|model| model.matches_selection(&selection))
+        {
+            // No model here to write it with after all: the first failure stands.
+            let Ok(model) = Transcriber::load_selection(&selection) else {
+                return Err(failure);
+            };
+            self.local = Some(Box::new(model));
+        }
+        let Some(model) = self.local.as_mut() else {
+            return Err(failure);
+        };
+        // The model here could not write it either: why ElevenLabs did not is what the person can act on.
+        let Ok(answer) = local(model, samples) else {
+            return Err(failure);
+        };
+        crate::rune_ui::live_text::show_failure(&crate::elevenlabs::written_here_notice(
+            &failure.to_string(),
+            crate::transcription::models::definition(selection.model).name,
+        ));
+        Ok(answer)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -110,9 +171,8 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
-            ModelRuntime::Cloud => {
-                crate::elevenlabs::ElevenLabs::load(selection).map(Self::ElevenLabs)
-            }
+            ModelRuntime::Cloud => crate::elevenlabs::ElevenLabs::load(selection)
+                .map(|cloud| Self::ElevenLabs(Online { cloud, local: None })),
         }
     }
 
@@ -120,7 +180,7 @@ impl Transcriber {
         match self {
             Self::Gguf(model) => model.matches_selection(selection),
             Self::AppleSpeech(model) => model.matches_selection(selection),
-            Self::ElevenLabs(model) => model.matches_selection(selection),
+            Self::ElevenLabs(model) => model.cloud.matches_selection(selection),
         }
     }
 
@@ -149,7 +209,11 @@ impl Transcriber {
                 model.transcribe_with_language(&samples)
             }
             Self::AppleSpeech(model) => model.transcribe(&samples).map(|result| result.text.into()),
-            Self::ElevenLabs(model) => model.transcribe(&samples).map(|result| result.text.into()),
+            Self::ElevenLabs(model) => model.or_on_this_mac(
+                samples,
+                |cloud, samples| cloud.transcribe(samples).map(|result| result.text.into()),
+                |local, samples| local.transcribe_with_language(samples),
+            ),
         }
     }
 
@@ -162,6 +226,11 @@ impl Transcriber {
                 model.transcribe_segments(&samples)
             }
             Self::AppleSpeech(model) => model.transcribe(&samples),
+            Self::ElevenLabs(model) => model.or_on_this_mac(
+                samples,
+                |cloud, samples| cloud.transcribe(samples),
+                |local, samples| local.transcribe_segments(samples),
+            ),
         }
     }
 
@@ -178,7 +247,12 @@ impl Transcriber {
                 model.transcribe_segments_in(&samples, language)
             }
             Self::AppleSpeech(model) => model.transcribe(&samples),
-            Self::ElevenLabs(model) => model.transcribe(&samples),
+            // ElevenLabs keeps the language it was loaded with, as Apple Speech does.
+            Self::ElevenLabs(model) => model.or_on_this_mac(
+                samples,
+                |cloud, samples| cloud.transcribe(samples),
+                |local, samples| local.transcribe_segments_in(samples, language),
+            ),
         }
     }
 
@@ -192,7 +266,11 @@ impl Transcriber {
             }
             // Apple Speech segments the whole clip itself.
             Self::AppleSpeech(model) => model.transcribe(&samples),
-            Self::ElevenLabs(model) => model.transcribe(&samples),
+            Self::ElevenLabs(model) => model.or_on_this_mac(
+                samples,
+                |cloud, samples| cloud.transcribe(samples),
+                |local, samples| local.transcribe_timed(samples),
+            ),
         }
     }
 
