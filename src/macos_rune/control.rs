@@ -324,28 +324,40 @@ impl Pump {
                 Ok(true) => ControlReply::done("Forgot the host app's address"),
             }),
             ControlCommand::VocabularyHost { names } => Some(control::set_host_names(&names)),
-            ControlCommand::CloudKey {
-                provider: control::CloudProvider::Elevenlabs,
-                key,
-            } => {
-                let had_key = crate::elevenlabs::has_key();
-                Some(match crate::elevenlabs::set_key(&key.0) {
+            ControlCommand::CloudKey { provider, key } => {
+                let own = provider == control::CloudProvider::Elevenlabs;
+                let was_ready = crate::elevenlabs::ready();
+                let set = if own {
+                    crate::elevenlabs::set_key(&key.0)
+                } else {
+                    crate::elevenlabs::set_host(&key.0)
+                };
+                let has = if own {
+                    crate::elevenlabs::has_key()
+                } else {
+                    crate::elevenlabs::has_host()
+                };
+                Some(match set {
                     Err(error) => ControlReply::error("invalid-value", error.to_string()),
-                    Ok(false) => ControlReply::unchanged("The ElevenLabs key is as it was"),
-                    Ok(true) if !crate::elevenlabs::has_key() => {
-                        ControlReply::done("Forgot the ElevenLabs key")
-                    }
+                    Ok(false) if own => ControlReply::unchanged("The ElevenLabs key is as it was"),
+                    Ok(false) => ControlReply::unchanged("The host app's address is as it was"),
+                    Ok(true) if !has && own => ControlReply::done("Forgot the ElevenLabs key"),
+                    Ok(true) if !has => ControlReply::done("Forgot the host app's address"),
                     Ok(true) => {
-                        // A selected ElevenLabs model was waiting for its key: load it
-                        // now. One that had a key is loaded already.
+                        // A selected ElevenLabs model was waiting for a way to
+                        // ElevenLabs: load it now. One that had a way is loaded already.
                         let waiting =
                             crate::transcription::models::TranscriptionModelId::ElevenLabsScribeV3;
-                        if !had_key
+                        if !was_ready
                             && load().is_ok_and(|settings| settings.transcription.model == waiting)
                         {
                             let _ = runtime.send(Request::SelectInstalledModel(waiting));
                         }
-                        ControlReply::done("ElevenLabs has its key")
+                        if own {
+                            ControlReply::done("ElevenLabs has its key")
+                        } else {
+                            ControlReply::done("The host app passes dictations on to ElevenLabs")
+                        }
                     }
                 })
             }

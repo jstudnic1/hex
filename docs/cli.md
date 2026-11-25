@@ -79,7 +79,7 @@ hex
 │   ├── send <capture> [--to <session>] [--always]  send it to an OpenCode session
 │   └── route <capture> [--ask-jev]  what routing sees and decides; sends nothing
 ├── screenshot [--pick]           Labs (macOS): shoot the display under the pointer and print the PNG's path; --pick opens the ⌘⇧4 picker
-├── cloud-key elevenlabs|rewriter  the Muesli build: hand a secret over on standard input (below)
+├── cloud-key elevenlabs|rewriter|transcriber  the Muesli build: hand a secret over on standard input (below)
 ├── labs [on|off <feature>]       list Labs features or turn one on/off; edits settings.json (features/labs.md)
 │   └── link <feature>             macOS: print hex://labs/<feature>, the link that opens Hex's Labs page on that lab's group
 ├── check-for-updates              check for an update now
@@ -197,6 +197,26 @@ selected model, everything that uses the dictation model is sent to
 ElevenLabs: dictations, `hex transcribe`, and the narration of an Annotate
 recording (`capture.transcriber parakeet`). Meetings and audio imports are
 not: they refuse it and ask for a model on this computer.
+
+`cloud-key transcriber` (the Muesli build) is for a person without an
+ElevenLabs key of their own: it gives the running app the loopback address
+(`http://127.0.0.1:<port>/…`, on standard input, kept in memory only) where
+the host app passes a dictation on to ElevenLabs on the account it runs on,
+such as a company's. The model then counts as `installed`, and the same
+request the app would send to ElevenLabs goes to that address without a key;
+the host app answers with ElevenLabs' answer, or with `{"error": …}`, its own
+sentence for why not. The person's own key goes first when both are here.
+
+A dictation ElevenLabs could not take, by either way (no connection, a
+refused key, a limit, the host app closed), is not lost: the app writes it
+with a model file on this computer instead, the one that comes with it
+(`parakeet_v3`) or else the first other one downloaded, in the dictation's
+language when that model knows it. With Labs › Failure notices on, a notice
+beside the indicator says why and which model wrote it. That model is loaded
+at the first such dictation and let go at the next one ElevenLabs takes. With
+no model file here the dictation fails as before. Finding and reaching the
+server are given 3 and 4 seconds, so a dictation without a connection is
+written after a moment.
 
 `cloud-key rewriter` (the Muesli build) gives the running app the loopback
 address the host app rewrites dictations at (`http://127.0.0.1:<port>/…`), on
@@ -347,7 +367,7 @@ window-show {pane?} | window-hide | window-story {story, variant?, play}
 onboarding-reset
 history-clear | check-for-updates | launch-at-login {enabled?}
 vocabulary-list | vocabulary-add {term, sounds_like} | vocabulary-remove {term}
-cloud-key {provider, key}                        provider: elevenlabs | rewriter; an empty key forgets it
+cloud-key {provider, key}                        provider: elevenlabs | rewriter | transcriber; an empty key forgets it
 vocabulary-host {names}                          replaces the host app's names; empty clears them
 scrawl-capture {action}                          action: start | stop | cancel | status; `capture` experiment
 scrawl-capture-list {limit?} | scrawl-capture-show {capture}

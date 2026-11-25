@@ -10,7 +10,7 @@ use std::time::Duration;
 use color_eyre::eyre::{Result, bail, eyre};
 use serde_json::{Value, json};
 
-use crate::cloud_key::CloudKey;
+use crate::cloud_key::{CloudKey, host_sentence, on_this_computer};
 
 /// What a mode's `post_processing.model` says to have Claude do its rewrite:
 /// the host app writes it when the person switches that on.
@@ -42,17 +42,6 @@ pub fn set_host(address: &str) -> Result<bool> {
 
 pub fn has_host() -> bool {
     HOST.is_set()
-}
-
-/// `http://127.0.0.1:<port>/…`: plain HTTP to this computer's loopback, by number.
-fn on_this_computer(address: &str) -> bool {
-    url::Url::parse(address).is_ok_and(|url| {
-        url.scheme() == "http"
-            && url.host_str() == Some("127.0.0.1")
-            && url.port().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-    })
 }
 
 /// Whether a mode's rewrite model, as OpenCode's `provider/id`, is [`CHOICE`].
@@ -105,17 +94,10 @@ fn text(status: u16, answer: &str) -> Result<String> {
     {
         return Ok(text.trim().to_owned());
     }
-    let why: String = value["error"]
-        .as_str()
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(300)
-        .collect();
-    if why.trim().is_empty() {
-        bail!(UNREACHABLE);
+    match host_sentence(&value) {
+        Some(why) => bail!(why),
+        None => bail!(UNREACHABLE),
     }
-    bail!(why)
 }
 
 #[cfg(test)]
@@ -165,23 +147,6 @@ mod tests {
         assert!(text(200, r#"{"error":"nope"}"#).is_err());
         let long = format!(r#"{{"error":"{}"}}"#, "y".repeat(900));
         assert_eq!(text(500, &long).unwrap_err().to_string().len(), 300);
-    }
-
-    #[test]
-    fn only_an_address_on_this_computer_is_taken() {
-        assert!(on_this_computer("http://127.0.0.1:53124/polish/abc123"));
-        for refused in [
-            "https://127.0.0.1:53124/polish/abc",
-            "http://localhost:53124/polish/abc",
-            "http://127.0.0.1/polish/abc",
-            "http://example.com:80/polish/abc",
-            "http://user:pass@127.0.0.1:53124/polish/abc",
-            "http://127.0.0.1.example.com:53124/",
-            "file:///etc/passwd",
-            "not an address",
-        ] {
-            assert!(!on_this_computer(refused), "{refused}");
-        }
     }
 
     #[test]

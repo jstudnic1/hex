@@ -949,7 +949,7 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
         #[cfg(not(target_os = "macos"))]
         ModelRuntime::AppleSpeech => false,
         #[cfg(target_os = "macos")]
-        ModelRuntime::Cloud => crate::elevenlabs::has_key(),
+        ModelRuntime::Cloud => crate::elevenlabs::ready(),
         #[cfg(not(target_os = "macos"))]
         ModelRuntime::Cloud => false,
     }

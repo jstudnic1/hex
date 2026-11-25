@@ -84,6 +84,10 @@ pub enum CloudProvider {
     /// Not a key of a service: the host app's own loopback address, where
     /// it rewrites dictations with Claude. As secret as a key.
     Rewriter,
+    /// Not a key either: the host app's loopback address where it passes a
+    /// dictation on to ElevenLabs on the account it runs on, for a person
+    /// without a key of their own.
+    Transcriber,
 }
 
 /// A secret in a control request. `Debug` never prints it.
@@ -1200,6 +1204,10 @@ mod tests {
             ControlCommand::CloudKey {
                 provider: CloudProvider::Rewriter,
                 key: Secret(String::new()),
+            },
+            ControlCommand::CloudKey {
+                provider: CloudProvider::Transcriber,
+                key: Secret("http://127.0.0.1:53124/transcribe/abc".into()),
             },
             ControlCommand::VocabularyHost {
                 names: vec!["Northwind".into(), "Jiří Dvořák".into()],
