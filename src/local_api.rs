@@ -830,7 +830,8 @@ fn transcription_action(
         crate::transcription::models::ModelRuntime::Gguf(_) => {
             crate::transcription::models::is_verified(model)
         }
-        crate::transcription::models::ModelRuntime::AppleSpeech => {
+        crate::transcription::models::ModelRuntime::AppleSpeech
+        | crate::transcription::models::ModelRuntime::Cloud => {
             crate::transcription::models::is_installed(model, &selection.language)
         }
     };
@@ -1093,6 +1094,7 @@ fn model_infos(path: &str) -> std::result::Result<Vec<ModelInfo>, &'static str> 
             let managed = matches!(
                 model.runtime,
                 crate::transcription::models::ModelRuntime::AppleSpeech
+                    | crate::transcription::models::ModelRuntime::Cloud
             );
             let installed = crate::transcription::models::is_installed(model, &language);
             ModelInfo {
@@ -1166,6 +1168,7 @@ fn stream_model_prepare_with(
     let initial_stage = if matches!(
         model.runtime,
         crate::transcription::models::ModelRuntime::AppleSpeech
+            | crate::transcription::models::ModelRuntime::Cloud
     ) {
         crate::transcription::models::ModelPreparationStage::Loading as u8
     } else {

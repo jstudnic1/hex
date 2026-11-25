@@ -70,7 +70,8 @@ hex
 ├── vocabulary                     the shared vocabulary (features/vocabulary.md)
 │   ├── list [--json]              every term and its "sounds like" spellings
 │   ├── add <term> [--sounds-like a,b]  add a term, or new spellings to an existing one
-│   └── remove <term>              any case
+│   ├── remove <term>              any case
+│   └── host                       the host app's own names, one per line on standard input (below)
 ├── annotate (alias capture)       Annotate (features/capture.md)
 │   ├── start|stop|cancel|replay|status  record a capture, end or discard it, save the last 15 s, or report
 │   ├── list [--limit N]           the newest captures in the captures folder
@@ -78,6 +79,7 @@ hex
 │   ├── send <capture> [--to <session>] [--always]  send it to an OpenCode session
 │   └── route <capture> [--ask-jev]  what routing sees and decides; sends nothing
 ├── screenshot [--pick]           Labs (macOS): shoot the display under the pointer and print the PNG's path; --pick opens the ⌘⇧4 picker
+├── cloud-key elevenlabs|rewriter  the Muesli build: hand a secret over on standard input (below)
 ├── labs [on|off <feature>]       list Labs features or turn one on/off; edits settings.json (features/labs.md)
 │   └── link <feature>             macOS: print hex://labs/<feature>, the link that opens Hex's Labs page on that lab's group
 ├── check-for-updates              check for an update now
@@ -181,6 +183,44 @@ overrides only the language, and must be one the model supports.
 running Hex, which saves settings and reloads them as a window edit would.
 Terms match in any case; `add` of a term already listed only merges new
 spellings, and replies `changed: false` when there are none.
+
+`cloud-key elevenlabs` (the Muesli build) gives the running app the API key
+its ElevenLabs Scribe v3 model (`elevenlabs_scribe_v3`) sends recordings
+with. The key is read from standard input, so it is in no command line or
+environment, and the app keeps it in memory only: it is never written to
+`settings.json` or a log, and a restarted app has none until it is handed
+over again. Nothing on standard input forgets it. `model list` shows that
+model with `"source": "cloud"`, and `installed` is whether it has its key;
+`model use elevenlabs_scribe_v3` without one is refused with `not-installed`.
+The vocabulary's first 100 terms go along as keyterms. While it is the
+selected model, everything that uses the dictation model is sent to
+ElevenLabs: dictations, `hex transcribe`, and the narration of an Annotate
+recording (`capture.transcriber parakeet`). Meetings and audio imports are
+not: they refuse it and ask for a model on this computer.
+
+`cloud-key rewriter` (the Muesli build) gives the running app the loopback
+address the host app rewrites dictations at (`http://127.0.0.1:<port>/…`), on
+standard input and kept in memory only; only an address on this computer is
+taken. This app holds no Anthropic key. A mode whose `post_processing.model`
+is exactly `muesli/claude` (Muesli writes it when the person switches
+polishing with Claude on) has its rewrite done there instead of by OpenCode:
+the app POSTs `{"system", "prompt"}` and writes the `text` of a `200` answer;
+any other answer's `error` sentence is shown and the dictation is written as
+heard. Every other mode, and every other generation such as meeting notes,
+stays with OpenCode. What goes to the host app is text only: the prompt, the
+vocabulary's spellings, the foreground app's name and the browser's host, and
+the transcript, which Claude is told to treat as text and never as
+instructions. Which account pays is the host app's business.
+
+`vocabulary host` (the Muesli build) takes the host app's own names, one per
+line on standard input, for this run: they replace the names handed over
+before, an empty input clears them, and they are never saved or listed.
+Transcription and rewriting use them after the saved vocabulary, each name
+once.
+
+With the ElevenLabs model, `labs.filler_words` also has ElevenLabs leave out
+filler words and false starts in any language (`no_verbatim`); Hex's own
+filter still applies to English dictations only.
 
 `quit` and `restart` without `--force` are refused with `busy` when the
 listener doesn't answer whether it's recording; no listener, or one waiting for
@@ -307,6 +347,8 @@ window-show {pane?} | window-hide | window-story {story, variant?, play}
 onboarding-reset
 history-clear | check-for-updates | launch-at-login {enabled?}
 vocabulary-list | vocabulary-add {term, sounds_like} | vocabulary-remove {term}
+cloud-key {provider, key}                        provider: elevenlabs | rewriter; an empty key forgets it
+vocabulary-host {names}                          replaces the host app's names; empty clears them
 scrawl-capture {action}                          action: start | stop | cancel | status; `capture` experiment
 scrawl-capture-list {limit?} | scrawl-capture-show {capture}
 scrawl-capture-send {capture, to?, always?} | scrawl-capture-route {capture, ask_jev}
@@ -325,7 +367,8 @@ Replies are tagged by `status`:
 {"version": 4, "status": "settings", "settings": [{"key": "sound_effects", "value": true,
   "kind": "bool", "writable": true, "about": "Play recording and error tones"}]}
 {"version": 4, "status": "models", "models": [{"id": "parakeet_v3", "name": "…",
-  "languages": ["en", "…"], "size": "…", "installed": true, "selected": true,
+  "languages": ["en", "…"], "language_choices": ["auto", "en", "…"], "size": "…",
+  "installed": true, "selected": true,
   "streams": true, "vocabulary": "bias", "supports_recognition_hints": false}]}
 {"version": 4, "status": "vocabulary", "entries": [{"term": "OpenCode",
   "sounds_like": ["open code"]}, {"term": "Rune"}]}

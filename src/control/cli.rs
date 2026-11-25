@@ -7,14 +7,15 @@
 //! heard no speech. Nothing here launches Hex except `start` and `restart`.
 
 use std::io::Write;
+mod host_app;
 mod human;
 mod transcribe;
 
 use clap::{Args, Subcommand};
 
 use super::{
-    CONTROL_VERSION, CaptureAction, ControlCommand, ControlReply, ControlRequest, ControlResponse,
-    Pane,
+    CONTROL_VERSION, CaptureAction, CloudProvider, ControlCommand, ControlReply, ControlRequest,
+    ControlResponse, Pane,
 };
 
 pub const EXIT_REFUSED: u8 = 1;
@@ -156,6 +157,16 @@ pub enum ControlCli {
     Vocabulary {
         #[command(subcommand)]
         command: VocabularyCommand,
+    },
+    /// Hand a cloud speech model's API key to the running app (the Muesli
+    /// build), read from standard input.
+    ///
+    /// The app keeps it in memory only; nothing on standard input forgets it.
+    CloudKey {
+        #[arg(value_enum)]
+        provider: CloudProvider,
+        #[command(flatten)]
+        output: Output,
     },
     /// Read retained dictation history without starting the app, or clear
     /// it in the running Hex (`hex history clear --yes`).
@@ -397,6 +408,15 @@ pub enum VocabularyCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Hand the running app the host app's own names (the Muesli build),
+    /// one per line on standard input.
+    ///
+    /// They replace the names handed over before, are heard and spelled
+    /// after the saved vocabulary, and are kept in memory only.
+    Host {
+        #[command(flatten)]
+        output: Output,
+    },
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -552,7 +572,9 @@ pub fn run(command: ControlCli) -> u8 {
             VocabularyCommand::Remove { term, output } => {
                 send(ControlCommand::VocabularyRemove { term }, output)
             }
+            VocabularyCommand::Host { output } => host_app::vocabulary_host(output),
         },
+        ControlCli::CloudKey { provider, output } => host_app::cloud_key(provider, output),
         ControlCli::Logs {
             process,
             lines,

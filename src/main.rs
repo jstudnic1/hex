@@ -24,6 +24,10 @@ mod calendar;
 mod caps_lock_dictation;
 #[cfg(hex_capture)]
 mod capture_host;
+#[cfg(target_os = "macos")]
+mod claude;
+#[cfg(target_os = "macos")]
+mod cloud_key;
 #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 mod control;
 mod desktop;
@@ -31,6 +35,8 @@ mod dev_build;
 #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 mod dictation;
 mod durable;
+#[cfg(target_os = "macos")]
+mod elevenlabs;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod feedback;
 mod history;

@@ -233,6 +233,8 @@ fn command(host: &dyn Host, command: ControlCommand) -> ControlReply {
             }
         })),
         ControlCommand::LaunchAtLogin { enabled } => launch_at_login(host, enabled),
+        ControlCommand::CloudKey { .. } => unsupported("cloud speech models are macOS-only"),
+        ControlCommand::VocabularyHost { names } => super::set_host_names(&names),
         ControlCommand::VocabularyList => reply(load().map(|settings| ControlReply::Vocabulary {
             entries: settings.vocabulary,
         })),

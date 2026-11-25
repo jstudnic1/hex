@@ -426,6 +426,14 @@ pub(super) fn hotkey_key_named(name: &str) -> Result<HotkeyKey, &'static str> {
             .and_then(HotkeyKey::mouse)
             .ok_or(tr("Unsupported key"));
     }
+    // The cancel shortcut's default, by the name `hex settings` prints it
+    // with, so what is read can be written back.
+    if matches!(normalized.as_str(), "esc" | "escape") {
+        return Ok(HotkeyKey {
+            code: 53,
+            label: "Esc".into(),
+        });
+    }
     let code = match normalized.as_str() {
         "space" => Some(49),
         "tab" => Some(48),
@@ -1518,6 +1526,14 @@ mod tests {
             hotkey_key_named("mouse-1").unwrap(),
             HotkeyKey::mouse(0).unwrap()
         );
+    }
+
+    #[test]
+    fn escape_is_named_as_settings_print_it() {
+        for name in ["esc", "Escape"] {
+            let key = hotkey_key_named(name).unwrap();
+            assert_eq!((key.code, key.label.as_str()), (53, "Esc"));
+        }
     }
 
     #[test]

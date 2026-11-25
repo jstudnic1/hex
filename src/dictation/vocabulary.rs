@@ -115,6 +115,10 @@ impl VocabularyBoost {
 }
 
 static SAVED: OnceLock<RwLock<Vec<VocabularyEntry>>> = OnceLock::new();
+/// Names the host app (Muesli) handed over for this run (`hex vocabulary
+/// host`): heard and spelled after the saved list, and never saved, listed,
+/// or edited here.
+static HOST: OnceLock<RwLock<Vec<VocabularyEntry>>> = OnceLock::new();
 static BOOST: AtomicU8 = AtomicU8::new(VocabularyBoost::Normal as u8);
 /// The focused app and page as last seen (macOS), whose mode's own terms a
 /// dictation hears with ahead of the shared list.
@@ -188,13 +192,43 @@ pub fn terms() -> Vec<String> {
     entries().into_iter().map(|entry| entry.term).collect()
 }
 
-/// The saved entries, as last applied from settings.
+/// The saved entries, as last applied from settings, then the host app's
+/// names the saved list lacks.
 pub fn entries() -> Vec<VocabularyEntry> {
-    SAVED
+    let saved = SAVED
         .get_or_init(Default::default)
         .read()
         .unwrap_or_else(|error| error.into_inner())
-        .clone()
+        .clone();
+    let host = HOST
+        .get_or_init(Default::default)
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
+    merged(&saved, &host)
+}
+
+/// `names` as vocabulary entries: cleaned and clamped like any term, each
+/// once, as many as a list holds.
+fn host_entries(names: &[String]) -> Vec<VocabularyEntry> {
+    let mut list = Vec::new();
+    for name in names {
+        add_clamped(&mut list, name, &[]);
+    }
+    list
+}
+
+/// Replaces the names the host app handed over. Returns whether they
+/// changed, and how many are kept.
+pub fn set_host(names: &[String]) -> (bool, usize) {
+    let list = host_entries(names);
+    let kept = list.len();
+    let mut host = HOST
+        .get_or_init(Default::default)
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
+    let changed = *host != list;
+    *host = list;
+    (changed, kept)
 }
 
 /// The terms and options a Parakeet run biases its transcript with, read
@@ -524,6 +558,30 @@ mod tests {
             ]
         );
         assert_eq!(merged(&[], &shared), shared);
+    }
+
+    #[test]
+    fn the_host_apps_names_are_cleaned_like_terms_and_follow_the_saved_list() {
+        let names: Vec<String> = [" Northwind ", "", "northwind", "Jiří  Dvořák"]
+            .map(String::from)
+            .into();
+        let host = host_entries(&names);
+        assert_eq!(host, [entry("Northwind", &[]), entry("Jiří Dvořák", &[])]);
+        // The saved list comes first and wins a name both have.
+        assert_eq!(
+            merged(&[entry("northwind", &["north wind"])], &host),
+            [
+                entry("northwind", &["north wind"]),
+                entry("Jiří Dvořák", &[])
+            ]
+        );
+        assert_eq!(
+            host_entries(&vec!["x".repeat(MAX_TERM_CHARS + 9)])[0]
+                .term
+                .chars()
+                .count(),
+            MAX_TERM_CHARS
+        );
     }
 
     #[test]

@@ -2,9 +2,9 @@ pub(crate) mod app_model_switching;
 pub(crate) mod artifacts;
 pub(crate) mod background_priority;
 #[cfg(target_os = "macos")]
-pub(crate) mod bundled_models;
-#[cfg(target_os = "macos")]
 pub(crate) mod benchmark;
+#[cfg(target_os = "macos")]
+pub(crate) mod bundled_models;
 #[cfg(all(
     target_arch = "x86_64",
     any(target_os = "linux", target_os = "windows")
@@ -59,6 +59,7 @@ pub(crate) const UNIFIED_ENGLISH_TRAILING_SILENCE_SAMPLES: usize = 6_400;
 pub enum Transcriber {
     Gguf(Box<Parakeet>),
     AppleSpeech(AppleSpeech),
+    ElevenLabs(crate::elevenlabs::ElevenLabs),
 }
 
 #[cfg(target_os = "macos")]
@@ -80,6 +81,9 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
+            ModelRuntime::Cloud => {
+                crate::elevenlabs::ElevenLabs::load(selection).map(Self::ElevenLabs)
+            }
         }
     }
 
@@ -87,6 +91,7 @@ impl Transcriber {
         match self {
             Self::Gguf(model) => model.matches_selection(selection),
             Self::AppleSpeech(model) => model.matches_selection(selection),
+            Self::ElevenLabs(model) => model.matches_selection(selection),
         }
     }
 
@@ -95,7 +100,7 @@ impl Transcriber {
     pub fn prewarm(&mut self) -> Result<()> {
         match self {
             Self::Gguf(model) => model.prewarm(),
-            Self::AppleSpeech(_) => Ok(()),
+            Self::AppleSpeech(_) | Self::ElevenLabs(_) => Ok(()),
         }
     }
 
@@ -108,6 +113,7 @@ impl Transcriber {
                 model.transcribe(&samples)
             }
             Self::AppleSpeech(model) => model.transcribe(&samples).map(|result| result.text),
+            Self::ElevenLabs(model) => model.transcribe(&samples).map(|result| result.text),
         }
     }
 
@@ -142,6 +148,7 @@ impl Transcriber {
                     })
             }
             Self::AppleSpeech(model) => model.transcribe(&samples),
+            Self::ElevenLabs(model) => model.transcribe(&samples),
         }
     }
 
@@ -155,6 +162,7 @@ impl Transcriber {
             }
             // Apple Speech segments the whole clip itself.
             Self::AppleSpeech(model) => model.transcribe(&samples),
+            Self::ElevenLabs(model) => model.transcribe(&samples),
         }
     }
 
@@ -163,7 +171,9 @@ impl Transcriber {
     pub fn timestamps(&self) -> crate::transcription::transcript::TimestampLevel {
         match self {
             Self::Gguf(model) => model.timestamps(),
-            Self::AppleSpeech(_) => crate::transcription::transcript::TimestampLevel::Segment,
+            Self::AppleSpeech(_) | Self::ElevenLabs(_) => {
+                crate::transcription::transcript::TimestampLevel::Segment
+            }
         }
     }
 }

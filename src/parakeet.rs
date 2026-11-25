@@ -308,6 +308,9 @@ impl DictationWorker {
                 validate(&selection).map(|definition| definition.runtime),
                 Ok(crate::transcription::models::ModelRuntime::Gguf(_))
             );
+        // The online model's key arrives a moment after launch: it loads then
+        // or at the first dictation, and its absence now is not a failure.
+        let waiting_for_key = crate::elevenlabs::waiting_for_key(&selection);
         let engine = if parked {
             TranscriptionEngine::start_parked(selection)
         } else {
@@ -315,7 +318,7 @@ impl DictationWorker {
         };
         let engine = match engine {
             Ok(engine) => {
-                if !parked {
+                if !parked && !waiting_for_key {
                     let events = event_sender.clone();
                     let _ = engine.run(move |model| {
                         prioritize_inference_thread();
@@ -1227,7 +1230,8 @@ impl Parakeet {
         let stream_run = parakeet.stream_run_options();
         let architecture = match definition.runtime {
             crate::transcription::models::ModelRuntime::Gguf(artifact) => artifact.architecture,
-            crate::transcription::models::ModelRuntime::AppleSpeech => "",
+            crate::transcription::models::ModelRuntime::AppleSpeech
+            | crate::transcription::models::ModelRuntime::Cloud => "",
         };
         parakeet.stream = parakeet.session.probe_stream(&stream_run, architecture);
         Ok(parakeet)

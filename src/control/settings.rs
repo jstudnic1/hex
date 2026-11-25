@@ -625,9 +625,17 @@ fn parse(key: &Key, raw: &str, shortcuts: &ShortcutRules) -> Result<Value, Contr
             Ok(Value::String(path.to_string_lossy().into_owned()))
         }
         Kind::Json => serde_json::from_str(raw).map_err(|error| invalid(name, &error.to_string())),
-        Kind::Shortcut(_) => {
-            let binding =
-                parse_hotkey(trimmed, shortcuts.key_named).map_err(|why| invalid(name, &why))?;
+        Kind::Shortcut(slot) => {
+            // Escape alone is the cancel shortcut's default and what `get`
+            // prints for it, so `esc` puts it back; any other key alone
+            // still needs a modifier.
+            let binding = if matches!(slot, HotkeySlot::Cancel)
+                && matches!(trimmed.to_ascii_lowercase().as_str(), "esc" | "escape")
+            {
+                HotkeyBinding::cancel_default()
+            } else {
+                parse_hotkey(trimmed, shortcuts.key_named).map_err(|why| invalid(name, &why))?
+            };
             serde_json::to_value(binding)
                 .map_err(|error| ControlError::new("internal", error.to_string()))
         }
@@ -1230,6 +1238,24 @@ mod tests {
         assert_eq!(sets, choices);
         let change = apply(&AppSettings::default(), "sound_theme", "wood", &rules()).unwrap();
         assert_eq!(change.settings.sound_theme, crate::feedback::SoundSet::Wood);
+    }
+
+    #[test]
+    fn esc_puts_the_cancel_shortcut_back_to_its_default() {
+        let rules = rules();
+        let find = |name: &str| keys().find(|key| key.key == name);
+        let cancel = find("cancel_hotkey").unwrap();
+        assert_eq!(
+            parse(cancel, "esc", &rules).unwrap(),
+            serde_json::to_value(HotkeyBinding::cancel_default()).unwrap()
+        );
+        assert_eq!(
+            format_hotkey(&HotkeyBinding::cancel_default()),
+            "esc",
+            "what is printed can be written back"
+        );
+        // Escape alone starts nothing else.
+        assert!(parse(find("paste_last_hotkey").unwrap(), "esc", &rules).is_err());
     }
 
     #[test]

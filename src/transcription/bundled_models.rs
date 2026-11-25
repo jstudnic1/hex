@@ -39,7 +39,11 @@ pub fn install() {
 /// `Contents/Resources/models` of the app this executable runs from.
 fn bundled_dir() -> Option<PathBuf> {
     let executable = fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-    let directory = executable.parent()?.parent()?.join("Resources").join("models");
+    let directory = executable
+        .parent()?
+        .parent()?
+        .join("Resources")
+        .join("models");
     directory.is_dir().then_some(directory)
 }
 
@@ -49,7 +53,11 @@ fn install_from(bundled: &Path, models: &Path) -> io::Result<usize> {
     let mut installed = 0;
     for entry in fs::read_dir(bundled)? {
         let source = entry?.path();
-        if source.extension().is_none_or(|extension| extension != "gguf") || !source.is_file() {
+        if source
+            .extension()
+            .is_none_or(|extension| extension != "gguf")
+            || !source.is_file()
+        {
             continue;
         }
         let Some(name) = source.file_name() else {
@@ -81,10 +89,8 @@ mod tests {
     use std::fs;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!(
-            "hex-bundled-models-{name}-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("hex-bundled-models-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         directory
@@ -103,8 +109,14 @@ mod tests {
         fs::write(models.join("detector.gguf"), b"the user's own").unwrap();
 
         assert_eq!(install_from(&bundled, &models).unwrap(), 1);
-        assert_eq!(fs::read(models.join("speech.gguf")).unwrap(), b"bundled speech");
-        assert_eq!(fs::read(models.join("detector.gguf")).unwrap(), b"the user's own");
+        assert_eq!(
+            fs::read(models.join("speech.gguf")).unwrap(),
+            b"bundled speech"
+        );
+        assert_eq!(
+            fs::read(models.join("detector.gguf")).unwrap(),
+            b"the user's own"
+        );
         assert!(!models.join("notes.txt").exists());
         assert!(!models.join(".speech.gguf.bundled").exists());
 
@@ -114,7 +126,10 @@ mod tests {
         fs::remove_file(models.join("speech.gguf")).unwrap();
         fs::write(models.join(".speech.gguf.bundled"), b"half").unwrap();
         assert_eq!(install_from(&bundled, &models).unwrap(), 1);
-        assert_eq!(fs::read(models.join("speech.gguf")).unwrap(), b"bundled speech");
+        assert_eq!(
+            fs::read(models.join("speech.gguf")).unwrap(),
+            b"bundled speech"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -127,7 +142,10 @@ mod tests {
         fs::write(bundled.join("speech.gguf"), b"bundled speech").unwrap();
 
         assert_eq!(install_from(&bundled, &models).unwrap(), 1);
-        assert_eq!(fs::read(models.join("speech.gguf")).unwrap(), b"bundled speech");
+        assert_eq!(
+            fs::read(models.join("speech.gguf")).unwrap(),
+            b"bundled speech"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

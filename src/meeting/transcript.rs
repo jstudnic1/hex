@@ -862,6 +862,10 @@ fn load_model<'a>(
     selection: &TranscriptionSelection,
 ) -> Result<&'a mut Transcriber> {
     if model.is_none() {
+        // Whatever led here, a meeting's audio is never sent to a service.
+        crate::transcription::models::on_device(crate::transcription::models::definition(
+            selection.model,
+        ))?;
         #[cfg(test)]
         tests::MODEL_LOADS.fetch_add(1, Ordering::SeqCst);
         #[cfg(target_os = "macos")]
