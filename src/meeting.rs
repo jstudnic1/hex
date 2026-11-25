@@ -483,7 +483,8 @@ pub fn record(
         return Err(eyre!("Hex is quitting"));
     }
     let (_, transcription_selection) = crate::app_settings::transcription_selection();
-    let transcription_model = crate::transcription::models::validate(&transcription_selection)?;
+    let transcription_model =
+        crate::transcription::models::validate_on_device(&transcription_selection)?;
     if !crate::transcription::models::is_installed(
         &transcription_model,
         &transcription_selection.language,
@@ -1273,7 +1274,7 @@ fn rename_meeting_with(
 #[cfg(debug_assertions)]
 pub fn transcribe_meeting(id: &str) -> Result<MeetingManifest> {
     let (_, selection) = crate::app_settings::transcription_selection();
-    let model = crate::transcription::models::validate(&selection)?;
+    let model = crate::transcription::models::validate_on_device(&selection)?;
     if !crate::transcription::models::is_installed(&model, &selection.language) {
         return Err(eyre!("{} is not installed", model.name));
     }

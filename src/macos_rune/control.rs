@@ -224,6 +224,9 @@ impl Pump {
                     Err(error) => return Some(error.into()),
                 };
                 let definition = crate::transcription::models::definition(selection.model);
+                if let Some(refusal) = cloud_without_key(&definition, &selection.language) {
+                    return Some(refusal);
+                }
                 if !crate::transcription::readiness::readiness(&definition, &selection.language)
                     .installed
                 {
@@ -258,6 +261,10 @@ impl Pump {
                     return Some(error.into());
                 }
                 let definition = crate::transcription::models::definition(selection.model);
+                // Nothing to download: without its key it can't be used at all.
+                if let Some(refusal) = cloud_without_key(&definition, &selection.language) {
+                    return Some(refusal);
+                }
                 if crate::transcription::readiness::readiness(&definition, &selection.language)
                     .installed
                 {
@@ -367,6 +374,43 @@ impl Pump {
                     Err(error) => ControlReply::error("unavailable", format!("{error:#}")),
                 },
             }),
+            ControlCommand::CloudKey {
+                provider: control::CloudProvider::Rewriter,
+                key,
+            } => Some(match crate::claude::set_host(&key.0) {
+                Err(error) => ControlReply::error("invalid-value", error.to_string()),
+                Ok(false) => ControlReply::unchanged("The host app's address is as it was"),
+                Ok(true) if crate::claude::has_host() => {
+                    ControlReply::done("The host app rewrites dictations that chose Claude")
+                }
+                Ok(true) => ControlReply::done("Forgot the host app's address"),
+            }),
+            ControlCommand::VocabularyHost { names } => Some(control::set_host_names(&names)),
+            ControlCommand::CloudKey {
+                provider: control::CloudProvider::Elevenlabs,
+                key,
+            } => {
+                let had_key = crate::elevenlabs::has_key();
+                Some(match crate::elevenlabs::set_key(&key.0) {
+                    Err(error) => ControlReply::error("invalid-value", error.to_string()),
+                    Ok(false) => ControlReply::unchanged("The ElevenLabs key is as it was"),
+                    Ok(true) if !crate::elevenlabs::has_key() => {
+                        ControlReply::done("Forgot the ElevenLabs key")
+                    }
+                    Ok(true) => {
+                        // A selected ElevenLabs model was waiting for its key: load it
+                        // now. One that had a key is loaded already.
+                        let waiting =
+                            crate::transcription::models::TranscriptionModelId::ElevenLabsScribeV3;
+                        if !had_key
+                            && load().is_ok_and(|settings| settings.transcription.model == waiting)
+                        {
+                            let _ = runtime.send(Request::SelectInstalledModel(waiting));
+                        }
+                        ControlReply::done("ElevenLabs has its key")
+                    }
+                })
+            }
             ControlCommand::VocabularyList => Some(reply_with(load().map(|settings| {
                 ControlReply::Vocabulary {
                     entries: settings.vocabulary,
@@ -826,6 +870,18 @@ fn launch_at_login(enabled: Option<bool>) -> Result<ControlReply, ControlError> 
 /// verifies the model on disk and never downloads or repairs it.
 fn use_request(selection: crate::transcription::models::TranscriptionSelection) -> Request {
     Request::UseInstalledSelection(selection)
+}
+
+/// The refusal for a cloud model that has no API key yet.
+fn cloud_without_key(
+    definition: &crate::transcription::models::ModelDefinition,
+    language: &str,
+) -> Option<ControlReply> {
+    (matches!(
+        definition.runtime,
+        crate::transcription::models::ModelRuntime::Cloud
+    ) && !crate::transcription::models::is_installed(definition, language))
+    .then(|| ControlReply::error("not-installed", crate::elevenlabs::NEEDS_KEY))
 }
 
 /// Admit on the main thread, even for an unchanged selection, before spawning

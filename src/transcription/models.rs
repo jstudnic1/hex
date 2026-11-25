@@ -52,6 +52,8 @@ pub enum TranscriptionModelId {
     KbWhisperMedium,
     GraniteSpeech5,
     AppleSpeech,
+    /// ElevenLabs Scribe v3, over the network (the Muesli build).
+    ElevenLabsScribeV3,
     Custom(CustomModelId),
 }
 
@@ -93,6 +95,7 @@ impl TranscriptionModelId {
             Self::KbWhisperMedium => "kb_whisper_medium",
             Self::GraniteSpeech5 => "granite_speech_5",
             Self::AppleSpeech => "apple_speech",
+            Self::ElevenLabsScribeV3 => "elevenlabs_scribe_v3",
             Self::Custom(id) => id.as_str(),
         }
     }
@@ -136,6 +139,7 @@ impl FromStr for TranscriptionModelId {
             "kb_whisper_medium" => Ok(Self::KbWhisperMedium),
             "granite_speech_5" => Ok(Self::GraniteSpeech5),
             "apple_speech" => Ok(Self::AppleSpeech),
+            "elevenlabs_scribe_v3" => Ok(Self::ElevenLabsScribeV3),
             _ => CustomModelId::parse(value)
                 .map(Self::Custom)
                 .ok_or_else(|| eyre!("unknown transcription model: {value}")),
@@ -433,6 +437,24 @@ pub(crate) fn validate_where(
     Ok(model)
 }
 
+/// A model that transcribes on this computer; one that sends audio to its
+/// service is refused.
+pub fn on_device(model: ModelRef) -> Result<ModelRef> {
+    if matches!(model.runtime, ModelRuntime::Cloud) {
+        bail!(
+            "{} sends audio to its service; choose a speech model on this computer for meetings",
+            model.name
+        );
+    }
+    Ok(model)
+}
+
+/// [`validate`] for meetings and audio imports, which never leave this
+/// computer whichever model dictation uses.
+pub fn validate_on_device(selection: &TranscriptionSelection) -> Result<ModelRef> {
+    on_device(validate(selection)?)
+}
+
 pub fn models_dir() -> Result<PathBuf> {
     #[cfg(test)]
     if let Some(directory) = TEST_MODELS_DIR.with(|directory| directory.borrow().clone()) {
@@ -508,6 +530,10 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
         ModelRuntime::AppleSpeech => crate::apple_speech::AppleSpeech::is_ready(language),
         #[cfg(not(target_os = "macos"))]
         ModelRuntime::AppleSpeech => false,
+        #[cfg(target_os = "macos")]
+        ModelRuntime::Cloud => crate::elevenlabs::has_key(),
+        #[cfg(not(target_os = "macos"))]
+        ModelRuntime::Cloud => false,
     }
 }
 
@@ -1409,7 +1435,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                ModelRuntime::AppleSpeech | ModelRuntime::Cloud => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1448,7 +1474,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                ModelRuntime::AppleSpeech | ModelRuntime::Cloud => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1476,7 +1502,9 @@ mod tests {
             .filter(|model| model.streams)
             .map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.variant.to_string(),
-                ModelRuntime::AppleSpeech => panic!("a streaming model has a GGUF artifact"),
+                ModelRuntime::AppleSpeech | ModelRuntime::Cloud => {
+                    panic!("a streaming model has a GGUF artifact")
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -1945,6 +1973,16 @@ mod tests {
     }
 
     #[test]
+    fn meetings_refuse_a_model_that_sends_audio_to_its_service() {
+        let refusal = on_device(definition(TranscriptionModelId::ElevenLabsScribeV3))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(refusal.contains("ElevenLabs Scribe v3 sends audio to its service"));
+        assert!(on_device(definition(TranscriptionModelId::ParakeetV3)).is_ok());
+    }
+
+    #[test]
     fn whisper_and_qwen3_asr_read_the_vocabulary_as_a_prompt_and_parakeet_biases() {
         use TranscriptionModelId::*;
         let by = |kind| {
@@ -1963,7 +2001,9 @@ mod tests {
                 QwenCleoAsr17B,
                 IvritWhisperLargeV3Turbo,
                 NbWhisperMedium,
-                KbWhisperMedium
+                KbWhisperMedium,
+                // Its terms go along as ElevenLabs' keyterms.
+                ElevenLabsScribeV3
             ]
         );
         assert_eq!(

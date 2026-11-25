@@ -296,6 +296,9 @@ impl DictationWorker {
         // Apple Speech holds no model of Hex's and stays loaded.
         let parked = crate::labs::unload_idle().is_some()
             && validate(&selection).is_ok_and(|definition| definition.runtime.is_gguf());
+        // The online model's key arrives a moment after launch: it loads then
+        // or at the first dictation, and its absence now is not a failure.
+        let waiting_for_key = crate::elevenlabs::waiting_for_key(&selection);
         let engine = if parked {
             TranscriptionEngine::start_parked(selection)
         } else {
@@ -303,7 +306,7 @@ impl DictationWorker {
         };
         let engine = match engine {
             Ok(engine) => {
-                if !parked {
+                if !parked && !waiting_for_key {
                     let events = event_sender.clone();
                     let _ = engine.run(move |model| {
                         prioritize_inference_thread();

@@ -78,6 +78,28 @@ pub enum Pane {
     Meetings,
 }
 
+/// Whose service a cloud speech model uses (the Muesli build).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloudProvider {
+    /// The key of the ElevenLabs Scribe v3 speech model.
+    Elevenlabs,
+    /// Not a key of a service: the host app's own loopback address, where
+    /// it rewrites dictations with Claude. As secret as a key.
+    Rewriter,
+}
+
+/// A secret in a control request. `Debug` never prints it.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Secret(…)")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "command", rename_all = "kebab-case")]
 pub enum ControlCommand {
@@ -200,6 +222,17 @@ pub enum ControlCommand {
     },
     VocabularyRemove {
         term: String,
+    },
+    /// The Muesli build: a cloud service's API key for the running app,
+    /// which keeps it in memory only. An empty key forgets it.
+    CloudKey {
+        provider: CloudProvider,
+        key: Secret,
+    },
+    /// The host app's own names, heard and spelled after the saved
+    /// vocabulary for this run; they replace the ones handed over before.
+    VocabularyHost {
+        names: Vec<String>,
     },
     /// A Scrawl capture (the `capture` experiment).
     ScrawlCapture {
@@ -943,6 +976,11 @@ pub struct ModelInfo {
     pub id: String,
     pub name: String,
     pub languages: Vec<String>,
+    /// The languages to offer for this model, as Settings lists them:
+    /// `auto` first when it detects the language, and every language Hex
+    /// names for a model whose `languages` is `*`.
+    #[serde(default)]
+    pub language_choices: Vec<String>,
     pub size: String,
     pub installed: bool,
     pub selected: bool,
@@ -956,8 +994,9 @@ pub struct ModelInfo {
     pub supports_recognition_hints: bool,
     /// Where the file is or comes from: `download` (Hex downloads it),
     /// `hex` (Hex's own download), `imported` (Hex's copy of a file you
-    /// added), or `found: owner/name@abcdef1` (another app's download in the
-    /// Hugging Face cache, used where it is).
+    /// added), `found: owner/name@abcdef1` (another app's download in the
+    /// Hugging Face cache, used where it is), or `cloud` (no file: the audio
+    /// goes to the model's service, and `installed` says it has its key).
     #[serde(default)]
     pub source: String,
     /// Whether the model hears which language is spoken (it offers `auto`).
@@ -1005,6 +1044,7 @@ pub fn model_infos(
             id: format!("custom-{}", &sha256[..16]),
             name: model.name.clone(),
             languages: model.languages.clone(),
+            language_choices: model.languages.clone(),
             size: format!("{} MB", model.bytes / 1_000_000),
             installed: true,
             selected: false,
@@ -1033,6 +1073,7 @@ fn listed_catalog_model(
         id: model.id.as_str().into(),
         name: model.name.into(),
         languages: model.languages.into_iter().map(Into::into).collect(),
+        language_choices: model.language_choices.into_iter().map(Into::into).collect(),
         size: model.size,
         installed: model.readiness.installed,
         selected: model.id == selected,
@@ -1339,6 +1380,14 @@ pub fn edit_vocabulary(
     }
 }
 
+/// Takes the host app's names for this run (`hex vocabulary host`).
+pub fn set_host_names(names: &[String]) -> ControlReply {
+    match crate::dictation::vocabulary::set_host(names) {
+        (true, kept) => ControlReply::done(format!("Listening for {kept} names from the host app")),
+        (false, _) => ControlReply::unchanged("The host app's names are as they were"),
+    }
+}
+
 /// Process memory footprint on macOS; `None` where unmeasured.
 pub fn memory_footprint() -> Option<u64> {
     #[cfg(target_os = "macos")]
@@ -1571,6 +1620,19 @@ mod tests {
         let destination = PrintReply::Translation(17).join(stop);
         assert!(matches!(destination, PrintReply::Translation(17)));
         assert_eq!(receiver.try_recv(), Ok(PrintedTranscript::NotRecording));
+    }
+
+    #[test]
+    fn the_model_list_says_which_languages_to_offer() {
+        let infos = model_infos(&Default::default());
+        let of = |id: &str| infos.iter().find(|model| model.id == id).unwrap();
+
+        let whisper = of("whisper_large_v3_turbo");
+        assert_eq!(whisper.languages, ["*"]);
+        assert_eq!(whisper.language_choices[0], "auto");
+        assert!(whisper.language_choices.iter().any(|code| code == "cs"));
+        assert!(!whisper.language_choices.iter().any(|code| code == "*"));
+        assert_eq!(of("gigaam_v3").language_choices, ["ru"]);
     }
 
     #[test]
@@ -1837,9 +1899,39 @@ mod tests {
             ControlCommand::VocabularyRemove {
                 term: "cappuccino".into(),
             },
+            ControlCommand::CloudKey {
+                provider: CloudProvider::Elevenlabs,
+                key: Secret("sk_test".into()),
+            },
+            ControlCommand::CloudKey {
+                provider: CloudProvider::Rewriter,
+                key: Secret(String::new()),
+            },
+            ControlCommand::VocabularyHost {
+                names: vec!["Northwind".into(), "Jiří Dvořák".into()],
+            },
         ] {
             round_trip_request(command);
         }
+        assert_eq!(
+            serde_json::to_string(&ControlCommand::VocabularyHost {
+                names: vec!["Northwind".into()]
+            })
+            .unwrap(),
+            r#"{"command":"vocabulary-host","names":["Northwind"]}"#
+        );
+        let key = ControlCommand::CloudKey {
+            provider: CloudProvider::Elevenlabs,
+            key: Secret("sk_test".into()),
+        };
+        assert_eq!(
+            serde_json::to_string(&key).unwrap(),
+            r#"{"command":"cloud-key","provider":"elevenlabs","key":"sk_test"}"#
+        );
+        assert!(
+            !format!("{key:?}").contains("sk_test"),
+            "a key is never printed"
+        );
         let request: ControlRequest = serde_json::from_str(&format!(
             r#"{{"version":{CONTROL_VERSION},"command":"vocabulary-add","term":"Rune"}}"#
         ))

@@ -100,6 +100,9 @@ pub enum ModelRuntime {
     /// A GGUF file: the catalog's pinned artifact, or an import's own.
     Gguf(Cow<'static, GgufArtifact>),
     AppleSpeech,
+    /// Another company's service transcribes the audio: nothing to download,
+    /// and it is ready once it has its API key (`crate::elevenlabs`).
+    Cloud,
 }
 
 impl From<transcribe_cpp::AllowedLanguages> for AutoLanguages {
@@ -170,6 +173,8 @@ impl ModelDefinition {
     pub(crate) fn available_where(&self, k_quants: bool, parakeet_ultra: bool) -> bool {
         match (&self.runtime, self.id) {
             (ModelRuntime::AppleSpeech, _) => false,
+            // Only Muesli hands over the key it needs.
+            (ModelRuntime::Cloud, _) => crate::app_paths::is_muesli_build(),
             (ModelRuntime::Gguf(_), TranscriptionModelId::Custom(id)) => {
                 super::custom_models::usable(id)
                     && (!super::custom_models::uses_k_quants(id) || k_quants)
@@ -298,6 +303,7 @@ impl ModelDefinition {
     pub fn size_label(&self) -> String {
         match &self.runtime {
             ModelRuntime::AppleSpeech => "Managed".into(),
+            ModelRuntime::Cloud => "Online".into(),
             ModelRuntime::Gguf(artifact) if artifact.bytes >= 1_000_000_000 => {
                 format!("{:.1} GB", artifact.bytes as f64 / 1_000_000_000.0)
             }
@@ -314,6 +320,8 @@ impl ModelDefinition {
                 super::readiness::vocabulary_use_for_architecture(artifact.architecture)
             }
             ModelRuntime::AppleSpeech => VocabularyUse::None,
+            // Its terms go along as ElevenLabs' keyterms.
+            ModelRuntime::Cloud => VocabularyUse::Prompt,
         }
     }
 
@@ -374,7 +382,7 @@ impl ModelDefinition {
     pub fn download_bytes(&self) -> Option<u64> {
         match &self.runtime {
             ModelRuntime::Gguf(artifact) => Some(artifact.bytes),
-            ModelRuntime::AppleSpeech => None,
+            ModelRuntime::AppleSpeech | ModelRuntime::Cloud => None,
         }
     }
 }
@@ -708,5 +716,16 @@ pub const MODELS: &[ModelDefinition] = &[
         languages: languages(&["*"]),
         accepts_language_hint: true,
         supports_language_detection: false,
+    },
+    ModelDefinition {
+        id: TranscriptionModelId::ElevenLabsScribeV3,
+        name: text("ElevenLabs Scribe v3"),
+        realtime: "Online",
+        word_error_rate: None,
+        streams: false,
+        runtime: ModelRuntime::Cloud,
+        languages: languages(&["*"]),
+        accepts_language_hint: true,
+        supports_language_detection: true,
     },
 ];

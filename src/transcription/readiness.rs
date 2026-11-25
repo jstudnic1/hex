@@ -82,8 +82,13 @@ pub fn vocabulary_use_label(use_kind: VocabularyUse) -> &'static str {
 }
 
 /// Where `model`'s file is or comes from, as `hex model list` and the local
-/// API say it: `found: owner/name@abcdef1`, `imported`, `hex`, or `download`.
+/// API say it: `found: owner/name@abcdef1`, `imported`, `hex`, `download`,
+/// or `cloud`.
 fn model_source_with(model: &ModelDefinition, installed: bool) -> String {
+    // Another company's service transcribes: nothing is or will be on disk.
+    if matches!(model.runtime, super::models::ModelRuntime::Cloud) {
+        return "cloud".into();
+    }
     let here = model_path(model)
         .ok()
         .filter(|_| installed)
@@ -110,6 +115,8 @@ pub struct CatalogModelInfo {
     pub download_bytes: Option<u64>,
     pub size: String,
     pub languages: Vec<&'static str>,
+    /// [`ModelDefinition::language_choices`]: the languages to offer.
+    pub language_choices: Vec<&'static str>,
     pub supports_language_detection: bool,
     /// Whether the selected language reaches transcription.
     pub accepts_language_hint: bool,
@@ -139,6 +146,7 @@ pub fn catalog_models(language: &str) -> Vec<CatalogModelInfo> {
                 download_bytes: model.download_bytes(),
                 size: model.size_label(),
                 languages: model.presentation_languages(),
+                language_choices: model.language_choices(),
                 supports_language_detection: model.supports_language_detection,
                 accepts_language_hint: model.accepts_language_hint,
                 realtime: model.realtime_factor(),

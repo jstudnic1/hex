@@ -208,7 +208,7 @@ pub(super) fn can_recover() -> bool {
 }
 
 fn model_installed(selection: &crate::transcription::models::TranscriptionSelection) -> bool {
-    crate::transcription::models::validate(selection)
+    crate::transcription::models::validate_on_device(selection)
         .is_ok_and(|model| crate::transcription::models::is_installed(&model, &selection.language))
 }
 
@@ -256,7 +256,7 @@ pub(super) fn recover(id: &str) -> Result<Option<MeetingManifest>> {
         return Ok(None);
     }
     let (_, selection) = crate::app_settings::transcription_selection();
-    let model = crate::transcription::models::validate(&selection)?;
+    let model = crate::transcription::models::validate_on_device(&selection)?;
     if !crate::transcription::models::is_installed(&model, &selection.language) {
         return Err(eyre!("{} is not installed", model.name));
     }

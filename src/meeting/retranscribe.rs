@@ -230,7 +230,7 @@ pub fn start(id: &str, language: Option<String>) -> Result<(), Refusal> {
         }
         selection.language.clone_from(language);
     }
-    let model = crate::transcription::models::validate(&selection).map_err(|_| Refusal::Model)?;
+    let model = crate::transcription::models::validate_on_device(&selection).map_err(|_| Refusal::Model)?;
     if !crate::transcription::models::is_installed(&model, &selection.language) {
         return Err(Refusal::Model);
     }
