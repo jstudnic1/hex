@@ -14,6 +14,8 @@ type Prepare = dyn Fn(&TranscriptionSelection, bool, &AtomicBool, &AtomicU64, &A
 
 /// Application-owned preparation shared by Settings and the menu bar.
 /// At most one worker runs; a newer request replaces the single pending request.
+/// A [`download`](Self::download) only brings a model's file here: it is
+/// never loaded or offered to commit, so the selection stays as it is.
 #[derive(Clone)]
 pub struct TranscriptionPreparation(Rc<RefCell<State>>);
 
@@ -29,6 +31,7 @@ pub struct PreparationStatus {
 struct Request {
     selection: TranscriptionSelection,
     installed_only: bool,
+    keep_selection: bool,
 }
 
 impl Request {
@@ -52,6 +55,7 @@ struct Task {
 
 struct State {
     prepare: Arc<Prepare>,
+    download: Arc<Prepare>,
     active: Option<Task>,
     pending: Option<Request>,
     error: Option<String>,
@@ -59,13 +63,21 @@ struct State {
 
 impl Default for TranscriptionPreparation {
     fn default() -> Self {
-        Self::with_prepare(Arc::new(prepare_selection))
+        Self(Rc::new(RefCell::new(State {
+            prepare: Arc::new(prepare_selection),
+            download: Arc::new(download_selection),
+            active: None,
+            pending: None,
+            error: None,
+        })))
     }
 }
 
 impl TranscriptionPreparation {
+    /// Tests give one closure for preparing and downloading alike.
     pub(crate) fn with_prepare(prepare: Arc<Prepare>) -> Self {
         Self(Rc::new(RefCell::new(State {
+            download: prepare.clone(),
             prepare,
             active: None,
             pending: None,
@@ -74,13 +86,29 @@ impl TranscriptionPreparation {
     }
 
     pub fn start(&self, selection: TranscriptionSelection, installed_only: bool) {
+        self.request(Request {
+            selection,
+            installed_only,
+            keep_selection: false,
+        });
+    }
+
+    /// Downloads and checks a model's file while the selection stays (`hex
+    /// model install --keep-selection`): the status shows its progress, and
+    /// a failure is logged, never shown as the selected model's.
+    pub fn download(&self, selection: TranscriptionSelection) {
+        self.request(Request {
+            selection,
+            installed_only: false,
+            keep_selection: true,
+        });
+    }
+
+    fn request(&self, request: Request) {
         self.cancel();
         let mut state = self.0.borrow_mut();
         state.error = None;
-        state.pending = Some(Request {
-            selection,
-            installed_only,
-        });
+        state.pending = Some(request);
         state.start_pending();
     }
 
@@ -111,6 +139,12 @@ impl TranscriptionPreparation {
         };
         let accepted = !task.canceled.load(Ordering::Acquire);
         state.start_pending();
+        if task.request.keep_selection {
+            if accepted && let Err(error) = &result {
+                tracing::warn!(%error, model = task.request.selection.model.as_str(), "model download failed");
+            }
+            return None;
+        }
         accepted.then(|| result.map(|()| task.request.selection))
     }
 
@@ -155,7 +189,11 @@ impl State {
         let canceled = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU64::new(0));
         let stage = Arc::new(AtomicU8::new(request.first_stage() as u8));
-        let prepare = self.prepare.clone();
+        let prepare = if request.keep_selection {
+            self.download.clone()
+        } else {
+            self.prepare.clone()
+        };
         let selection = request.selection.clone();
         let installed_only = request.installed_only;
         let worker_canceled = canceled.clone();
@@ -258,6 +296,27 @@ fn warm_macos(selection: &TranscriptionSelection) -> color_eyre::Result<()> {
         })
         .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
     loaded.map_err(|error| color_eyre::eyre::eyre!(error))
+}
+
+/// A model's file brought here and checked, as a choice would download it,
+/// without loading it.
+fn download_selection(
+    selection: &TranscriptionSelection,
+    _installed_only: bool,
+    canceled: &AtomicBool,
+    progress: &AtomicU64,
+    stage: &AtomicU8,
+) -> Result<(), String> {
+    (|| -> color_eyre::Result<()> {
+        let model = crate::transcription::models::validate(selection)?;
+        if model.runtime.is_gguf() {
+            crate::transcription::models::download_with_stage_progress(
+                &model, canceled, progress, stage,
+            )?;
+        }
+        Ok(())
+    })()
+    .map_err(|error| format!("{error:#}"))
 }
 
 #[cfg(test)]
@@ -415,6 +474,67 @@ mod tests {
         assert_eq!(preparation.status().error.as_deref(), Some("save failed"));
         preparation.start(selection(TranscriptionModelId::WhisperLargeV3Turbo), true);
         assert!(preparation.status().error.is_none());
+        assert_eq!(
+            completion(&preparation).unwrap().model,
+            TranscriptionModelId::WhisperLargeV3Turbo
+        );
+    }
+
+    /// Polls until no worker is left, and checks nothing came out to commit.
+    fn settled_without_a_selection(preparation: &TranscriptionPreparation) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while preparation.0.borrow().active.is_some() {
+            assert!(
+                preparation.poll().is_none(),
+                "a download offered a selection to commit"
+            );
+            assert!(Instant::now() < deadline, "the download did not finish");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_download_that_keeps_the_selection_shows_progress_and_never_commits_or_fails_it() {
+        let (started, starts) = mpsc::channel();
+        let (release, releases) = mpsc::channel::<()>();
+        let releases = Mutex::new(releases);
+        let preparation = TranscriptionPreparation::with_prepare(Arc::new(
+            move |selection, installed, _, progress, _| {
+                assert!(!installed, "a download is never installed-only");
+                progress.store(7, Ordering::Relaxed);
+                started.send(selection.model).unwrap();
+                releases.lock().unwrap().recv().unwrap();
+                match selection.model {
+                    TranscriptionModelId::ParakeetV2 => Err("fixture download failed".into()),
+                    _ => Ok(()),
+                }
+            },
+        ));
+        preparation.download(selection(TranscriptionModelId::ParakeetV3));
+        assert_eq!(
+            starts.recv_timeout(Duration::from_secs(3)).unwrap(),
+            TranscriptionModelId::ParakeetV3
+        );
+        assert_eq!(
+            preparation.status().model,
+            Some(TranscriptionModelId::ParakeetV3)
+        );
+        assert_eq!(preparation.status().downloaded_bytes, 7);
+        release.send(()).unwrap();
+        settled_without_a_selection(&preparation);
+        assert!(preparation.status().model.is_none());
+
+        // A failed download is not the selected model's failure.
+        preparation.download(selection(TranscriptionModelId::ParakeetV2));
+        starts.recv_timeout(Duration::from_secs(3)).unwrap();
+        release.send(()).unwrap();
+        settled_without_a_selection(&preparation);
+        assert!(preparation.status().error.is_none());
+
+        // A choice made afterwards commits as before.
+        preparation.start(selection(TranscriptionModelId::WhisperLargeV3Turbo), false);
+        starts.recv_timeout(Duration::from_secs(3)).unwrap();
+        release.send(()).unwrap();
         assert_eq!(
             completion(&preparation).unwrap().model,
             TranscriptionModelId::WhisperLargeV3Turbo

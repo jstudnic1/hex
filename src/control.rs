@@ -200,6 +200,9 @@ pub enum ControlCommand {
         model: String,
         #[serde(default)]
         language: Option<String>,
+        /// Download only: the selected model stays (`--keep-selection`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_selection: bool,
     },
     ModelCancel,
     WindowShow {
@@ -1883,6 +1886,12 @@ mod tests {
             ControlCommand::ModelInstall {
                 model: "parakeet_v2".into(),
                 language: None,
+                keep_selection: false,
+            },
+            ControlCommand::ModelInstall {
+                model: "parakeet_v3".into(),
+                language: None,
+                keep_selection: true,
             },
             ControlCommand::ModelCancel,
             ControlCommand::WindowShow {

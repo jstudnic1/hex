@@ -248,14 +248,19 @@ impl Pump {
                 }
                 start_model_use(runtime, selection, reply)
             }
-            ControlCommand::ModelInstall { model, language } => {
+            ControlCommand::ModelInstall {
+                model,
+                language,
+                keep_selection,
+            } => {
                 let (selection, languages) = match load().and_then(|settings| {
                     control::model_request(&settings, &model, language.as_deref())
                 }) {
                     Ok(request) => request,
                     Err(error) => return Some(error.into()),
                 };
-                if let Some(list) = languages
+                if !keep_selection
+                    && let Some(list) = languages
                     && let Err(error) = self.set_setting("labs.auto_languages", &list.join(","))
                 {
                     return Some(error.into());
@@ -268,18 +273,32 @@ impl Pump {
                 if crate::transcription::readiness::readiness(&definition, &selection.language)
                     .installed
                 {
+                    if keep_selection {
+                        return Some(ControlReply::unchanged(format!(
+                            "{} is already downloaded",
+                            definition.name
+                        )));
+                    }
                     return start_model_use(runtime, selection, reply);
                 }
-                Some(reply_with(
-                    runtime
-                        .send(Request::ChooseModel {
+                let (request, then) = if keep_selection {
+                    (Request::DownloadModel(selection), "the model in use stays")
+                } else {
+                    (
+                        Request::ChooseModel {
                             model: selection.model,
                             language: selection.language,
-                        })
+                        },
+                        "Hex switches to it once it's ready",
+                    )
+                };
+                Some(reply_with(
+                    runtime
+                        .send(request)
                         .map_err(|error| ControlError::new("unavailable", error.to_string()))
                         .map(|()| {
                             ControlReply::done(format!(
-                                "Downloading {} ({}); Hex switches to it once it's ready. \
+                                "Downloading {} ({}); {then}. \
                                  `hex status` shows progress, `hex model cancel` stops it",
                                 definition.name,
                                 definition.size_label()

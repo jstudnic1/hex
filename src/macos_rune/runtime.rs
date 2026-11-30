@@ -272,6 +272,8 @@ impl Runtime {
                 let selection = TranscriptionSelection { model, language };
                 self.start_preparation(selection, false);
             }
+            // Not a choice: the model in use stays, and so do automatic switches.
+            Request::DownloadModel(selection) => self.preparation.download(selection),
             Request::SelectInstalledModel(model) => {
                 self.reload_settings();
                 self.manual_choice();

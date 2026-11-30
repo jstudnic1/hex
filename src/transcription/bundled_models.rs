@@ -1,6 +1,7 @@
-//! Speech models shipped inside the app (`Contents/Resources/models`), which
-//! the copy Muesli carries has so dictation works without a download
-//! (`scripts/build-app.sh`, `HEX_BUNDLED_MODELS_DIR`). At launch each one
+//! Model files shipped inside the app (`Contents/Resources/models`): the
+//! copy Muesli carries has the speech detector there, so a recording without
+//! speech is kept from its online model from the start (`scripts/build-app.sh`,
+//! `HEX_BUNDLED_MODELS_DIR`). At launch each one
 //! missing from Hex's models folder is copied there, and from then on it is
 //! an ordinary installed model: verified on first use, switchable, removable.
 //!
