@@ -25,6 +25,9 @@ pub(crate) enum Request {
         model: TranscriptionModelId,
         language: String,
     },
+    /// `hex model install --keep-selection`: bring this model's file here
+    /// and check it, never switching to it.
+    DownloadModel(TranscriptionSelection),
     /// The menu bar's model list: only installed models, never a download.
     SelectInstalledModel(TranscriptionModelId),
     /// `hex model use`: this exact selection, installed only, never a download.

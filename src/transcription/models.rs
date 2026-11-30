@@ -1342,8 +1342,9 @@ pub fn recommended_selection(language: &str) -> TranscriptionSelection {
         .iter()
         .find(|(code, _)| *code == language)
         .map_or("en", |(code, _)| *code);
-    // Muesli's copy carries Parakeet v3 (`bundled_models`), so a language it
-    // knows starts there without a download.
+    // Muesli's copy starts on Parakeet v3 for a language it knows: Muesli
+    // downloads it in the background (`model install`), or with
+    // `--keep-selection` behind the online model it switches a person to.
     if crate::app_paths::is_muesli_build()
         && definition(TranscriptionModelId::ParakeetV3).supports_language(language)
     {

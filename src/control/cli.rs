@@ -295,6 +295,9 @@ pub enum ModelCommand {
         model: Option<String>,
         #[arg(long)]
         language: Option<String>,
+        /// Download only, keeping the model in use (macOS).
+        #[arg(long)]
+        keep_selection: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -494,8 +497,9 @@ pub fn run(command: ControlCli) -> u8 {
             ModelCommand::Install {
                 model,
                 language,
+                keep_selection,
                 output,
-            } => install_model(model, language, output),
+            } => install_model(model, language, keep_selection, output),
             ModelCommand::Cancel { output } => send(ControlCommand::ModelCancel, output),
             ModelCommand::Import { path, name } => report(import_model(&path, name.as_deref())),
             ModelCommand::Rename { model, name } => report(imported(&model).and_then(|id| {
@@ -602,7 +606,12 @@ pub fn run(command: ControlCli) -> u8 {
 
 /// `hex model install`: the running Hex downloads in the background;
 /// without one, Linux and Windows download and select here.
-fn install_model(model: Option<String>, language: Option<String>, output: Output) -> u8 {
+fn install_model(
+    model: Option<String>,
+    language: Option<String>,
+    keep_selection: bool,
+    output: Output,
+) -> u8 {
     let model = match model {
         Some(model) => model,
         None => match crate::app_settings::AppSettings::read() {
@@ -622,9 +631,21 @@ fn install_model(model: Option<String>, language: Option<String>, output: Output
         ) {
             return fail(&format!("{error:#}"));
         }
+        if keep_selection {
+            let name = crate::transcription::models::definition(selection.model).name;
+            println!("{name} is downloaded");
+            return 0;
+        }
         return select_installed(&selection, output);
     }
-    send(ControlCommand::ModelInstall { model, language }, output)
+    send(
+        ControlCommand::ModelInstall {
+            model,
+            language,
+            keep_selection,
+        },
+        output,
+    )
 }
 
 /// `model install` with no Hex running: make the switch the app would have

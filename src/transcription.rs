@@ -88,7 +88,7 @@ impl Online {
             }
             Err(failure) => failure,
         };
-        // The model that comes with the app first, then any other file here.
+        // The model Muesli downloads behind the online one first, then any other file here.
         let bundled = crate::transcription::models::definition(TranscriptionModelId::ParakeetV3);
         let Some(selection) = crate::elevenlabs::on_this_computer_instead(
             std::iter::once(bundled).chain(crate::transcription::models::all_models()),

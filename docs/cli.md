@@ -52,6 +52,7 @@ hex
 │   ├── list                       every model, its languages and size, installed or not
 │   ├── use <id> [--language L]    installed models only; never downloads or repairs
 │   ├── install [id] [--language L] download, then switch to it (default: the selected model)
+│   │   [--keep-selection]         macOS: download only; the model in use stays
 │   ├── cancel                     stop a download or load in progress
 │   ├── import <path> [--name N]   Labs: check and copy in a GGUF; prints its custom-… id
 │   ├── rename <id> <name>         Labs: an import's picker name
@@ -209,8 +210,8 @@ sentence for why not. The person's own key goes first when both are here.
 
 A dictation ElevenLabs could not take, by either way (no connection, a
 refused key, a limit, the host app closed), is not lost: the app writes it
-with a model file on this computer instead, the one that comes with it
-(`parakeet_v3`) or else the first other one downloaded, in the dictation's
+with a model file on this computer instead, `parakeet_v3` (Muesli downloads
+it in the background) or else the first other one downloaded, in the dictation's
 language when that model knows it. With Labs › Failure notices on, a notice
 beside the indicator says why and which model wrote it. That model is loaded
 at the first such dictation and let go at the next one ElevenLabs takes. With
@@ -259,6 +260,12 @@ quit from its window or tray.
 does; on Linux and Windows with no Hex running it downloads here and then
 selects the model, printing progress (the source-install step `hex model
 install`). A Hex that starts while the download runs makes the switch instead.
+`--keep-selection` (macOS, Hex running) only brings the model's file here and
+checks it, as a download for a choice would, without loading it or switching
+to it: `hex status` shows it under `preparing` with its progress, a model
+already here answers `changed: false`, and a failed download is logged rather
+than shown as the selected model's `error`. Choosing a model meanwhile stops
+it. Muesli downloads its offline model this way behind the online one.
 `model status`, `devices`, `check`, and `transcribe` are local tools on Linux
 and Windows and take the selected model unless one is named; macOS answers
 `unsupported`.
@@ -362,7 +369,7 @@ paste-last
 typed-text
 meeting-record {title?} | meeting-stop | meeting-copy-last
 settings-get {key?} | settings-set {key, value}
-model-list | model-use {model, language?} | model-install {model, language?} | model-cancel
+model-list | model-use {model, language?} | model-install {model, language?, keep_selection?} | model-cancel
 window-show {pane?} | window-hide | window-story {story, variant?, play}
 onboarding-reset
 history-clear | check-for-updates | launch-at-login {enabled?}

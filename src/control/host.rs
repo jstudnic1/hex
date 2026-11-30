@@ -181,9 +181,13 @@ fn command(host: &dyn Host, command: ControlCommand) -> ControlReply {
         ControlCommand::ModelUse { model, language } => {
             reply(use_model(host, &model, language.as_deref(), false))
         }
-        ControlCommand::ModelInstall { model, language } => {
-            reply(use_model(host, &model, language.as_deref(), true))
-        }
+        ControlCommand::ModelInstall {
+            keep_selection: true,
+            ..
+        } => unsupported("model install --keep-selection is macOS-only"),
+        ControlCommand::ModelInstall {
+            model, language, ..
+        } => reply(use_model(host, &model, language.as_deref(), true)),
         ControlCommand::ModelCancel => {
             reply(
                 host.state()
