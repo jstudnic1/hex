@@ -59,6 +59,7 @@ impl Default for TranscriptionPreparation {
 
 impl TranscriptionPreparation {
     /// Tests give one closure for preparing and downloading alike.
+    #[cfg(test)]
     pub(crate) fn with_prepare(prepare: Arc<Prepare>) -> Self {
         Self(Rc::new(RefCell::new(State {
             download: prepare.clone(),
