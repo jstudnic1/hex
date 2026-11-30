@@ -114,6 +114,8 @@ if [ "${HEX_MUESLI_BUILD:-}" = 1 ]; then
       *) echo "$key does not start with \"Hex \"; reword it for $app_name here." >&2; exit 1 ;;
     esac
   done
+  # Muesli's dictation starts on ElevenLabs, so "private local dictation" would not be true here.
+  plutil -replace NSMicrophoneUsageDescription -string "$app_name uses your microphone while you dictate, to write what you say where you type. The speech goes to ElevenLabs, or stays on this Mac when there is no connection." "$bundle/Contents/Info.plist"
   if [ -n "${HEX_BUNDLED_MODELS_DIR:-}" ]; then
     ls "$HEX_BUNDLED_MODELS_DIR"/*.gguf >/dev/null 2>&1 || { echo "No .gguf models in $HEX_BUNDLED_MODELS_DIR." >&2; exit 1; }
     mkdir -p "$bundle/Contents/Resources/models"
