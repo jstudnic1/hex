@@ -1635,7 +1635,8 @@ mod tests {
         let of = |id: &str| infos.iter().find(|model| model.id == id).unwrap();
 
         let whisper = of("whisper_large_v3_turbo");
-        assert_eq!(whisper.languages, ["*"]);
+        // 3.9 lists the model's languages as Settings presents them, Auto included.
+        assert_eq!(whisper.languages, ["*", "auto"]);
         assert_eq!(whisper.language_choices[0], "auto");
         assert!(whisper.language_choices.iter().any(|code| code == "cs"));
         assert!(!whisper.language_choices.iter().any(|code| code == "*"));
