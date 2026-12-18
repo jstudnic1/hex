@@ -645,7 +645,7 @@ fn install_model(
             }
         }
         if keep_selection {
-            let name = crate::transcription::models::definition(selection.model).name;
+            let name = &crate::transcription::models::definition(selection.model).name;
             println!("{name} is downloaded");
             return 0;
         }

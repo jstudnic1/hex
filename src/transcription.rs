@@ -146,7 +146,7 @@ impl Online {
         };
         crate::rune_ui::live_text::show_failure(&crate::elevenlabs::written_here_notice(
             &failure.to_string(),
-            crate::transcription::models::definition(selection.model).name,
+            &crate::transcription::models::definition(selection.model).name,
         ));
         Ok(answer)
     }
@@ -330,6 +330,7 @@ impl WarmTranscriber {
         match &self.active {
             Some(Transcriber::Gguf(model)) => model.model_id(),
             Some(Transcriber::AppleSpeech(_)) => Some(TranscriptionModelId::AppleSpeech),
+            Some(Transcriber::ElevenLabs(_)) => Some(TranscriptionModelId::ElevenLabsScribeV3),
             None => None,
         }
     }

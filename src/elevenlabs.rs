@@ -106,14 +106,14 @@ fn route(key: Option<String>, host: Option<String>) -> Option<Route> {
 /// The model on this computer that writes a dictation ElevenLabs could not
 /// take, with the language it is asked for: the first of `candidates` that is
 /// a model file `installed` here, in the dictation's language when it knows it.
-pub fn on_this_computer_instead<'a>(
-    candidates: impl IntoIterator<Item = &'a ModelDefinition>,
+pub fn on_this_computer_instead<M: std::ops::Deref<Target = ModelDefinition>>(
+    candidates: impl IntoIterator<Item = M>,
     language: &str,
     installed: impl Fn(&ModelDefinition, &str) -> bool,
 ) -> Option<TranscriptionSelection> {
     candidates.into_iter().find_map(|model| {
         let language = model.language_for(language);
-        (matches!(model.runtime, ModelRuntime::Gguf(_)) && installed(model, language)).then(|| {
+        (matches!(model.runtime, ModelRuntime::Gguf(_)) && installed(&model, language)).then(|| {
             TranscriptionSelection {
                 model: model.id,
                 language: language.to_owned(),
@@ -650,7 +650,7 @@ mod tests {
             TranscriptionModelId::WhisperLargeV3Turbo,
         ];
         assert_eq!(
-            on_this_computer_instead([parakeet, whisper], "cs", here(both)),
+            on_this_computer_instead([parakeet.clone(), whisper.clone()], "cs", here(both)),
             Some(TranscriptionSelection {
                 model: TranscriptionModelId::ParakeetV3,
                 language: "cs".into(),
@@ -659,12 +659,12 @@ mod tests {
         // Not here: the next one that is.
         let only_whisper: &[TranscriptionModelId] = &[TranscriptionModelId::WhisperLargeV3Turbo];
         assert_eq!(
-            on_this_computer_instead([parakeet, whisper], "cs", here(only_whisper))
+            on_this_computer_instead([parakeet.clone(), whisper.clone()], "cs", here(only_whisper))
                 .map(|selection| selection.model),
             Some(TranscriptionModelId::WhisperLargeV3Turbo)
         );
         // A language the model does not know becomes one it does.
-        let language = on_this_computer_instead([parakeet], "xx", here(both))
+        let language = on_this_computer_instead([parakeet.clone()], "xx", here(both))
             .unwrap()
             .language;
         assert!(parakeet.supports_language(&language), "{language}");
