@@ -507,6 +507,11 @@ pub fn apply_all(
         ) {
             continue;
         }
+        // Muesli applies this retired lab together with the icon settings, so
+        // its refusal would leave both icons showing. Notices are always on.
+        if crate::app_paths::is_muesli_build() && name == "labs.failure_notices" {
+            continue;
+        }
         if let Some(error) = unavailable(name) {
             return Err(error);
         }
