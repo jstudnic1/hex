@@ -2022,6 +2022,26 @@ mod tests {
         assert_eq!(applied.settings.vocabulary.len(), 2);
     }
 
+    /// Muesli applies the retired lab together with hiding both icons.
+    #[test]
+    fn the_icons_hide_in_the_payload_that_names_the_retired_failure_notices() {
+        let settings = AppSettings::default();
+        let payload = serde_json::json!({
+            "labs.hide_menu_bar_icon": true,
+            "show_dock_icon": false,
+            "labs.failure_notices": true,
+        });
+        let applied = apply_all(&settings, payload.as_object().unwrap(), &rules());
+        if !crate::app_paths::is_muesli_build() {
+            // Hex itself refuses the retired lab, and with it the payload.
+            assert_eq!(applied.unwrap_err().code, "unknown-setting");
+            return;
+        }
+        let applied = applied.unwrap().settings;
+        assert!(applied.labs.hide_menu_bar_icon);
+        assert!(!applied.show_dock_icon);
+    }
+
     #[test]
     fn values_are_parsed_and_checked() {
         let settings = AppSettings::default();
